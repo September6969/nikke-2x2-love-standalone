@@ -1,0 +1,26 @@
+{
+  "name": "nikke-2x2-love-standalone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NIKKE 2x2 LOVE 独立本地复刻版（Electron + PixiJS + Spine 4.1）",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:vite": "vite",
+    "build:web": "vite build",
+    "start": "npm run build:web && electron .",
+    "electron": "electron .",
+    "package:win": "npm run build:web && python tools/package_portable.py",
+    "collect-assets": "python tools/collect_assets.py",
+    "compile-data": "python tools/compile_data.py",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pixi-spine/all-4.1": "4.0.6",
+    "pixi.js": "^7.4.3"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

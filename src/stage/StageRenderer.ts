@@ -1,0 +1,615 @@
+import {
+  Application,
+  BlurFilter,
+  ColorMatrixFilter,
+  Container,
+  Graphics,
+  Sprite,
+  Texture,
+} from 'pixi.js';
+import { MeshAttachment, RegionAttachment, type Spine } from '@pixi-spine/all-4.1';
+import { AudioController } from '../core/audio';
+import { parseCameraToken, resolveActorSlotTransform } from '../core/camera';
+import type { GameManifest, SceneActor, SceneLine } from '../types';
+import { createSpineInstance, loadBackgroundTexture, loadSpineData } from './SpineLoader';
+
+interface ActiveActorSlot {
+  asset: string;
+  actorKey: string;
+  position: string;
+  slotIndex: number;
+  spine: Spine;
+  baseScale: number;
+  baseHeight: number;
+  boundsTopOffset: number;
+  currentAnim: string;
+  targetX: number;
+  targetY: number;
+  targetScale: number;
+  isSpeaking: boolean;
+  hasTalkAnims: boolean;
+  currentMouthAnim: string | null;
+}
+
+/**
+ * 视觉小说主舞台渲染器（PixiJS v7 + Spine 4.1）
+ * 负责背景自适应、镜头平滑插值、滤镜（模糊/灰度/暗角）、黑/白淡入淡出、
+ * 多角色 Spine 站位与状态切换、Track 1 实时语音口型驱动，以及动态 CG 播放。
+ */
+export class StageRenderer {
+  private app: Application;
+  private manifest: GameManifest;
+  private audio: AudioController;
+
+  private rootLayer = new Container();
+  private cameraLayer = new Container();
+  private bgSprite = new Sprite(Texture.EMPTY);
+  private actorsLayer = new Container();
+  private cgLayer = new Container();
+  private blackoutOverlay = new Graphics();
+  private vignetteOverlay = new Graphics();
+  private fadeOverlay = new Graphics();
+
+  private blurFilter = new BlurFilter(0);
+  private greyFilter = new ColorMatrixFilter();
+
+  private currentBgPath: string | null = null;
+  private activeActors = new Map<string, ActiveActorSlot>();
+  private activeCgId: string | null = null;
+  private activeCgSpine: Spine | null = null;
+
+  // 镜头插值状态
+  private camStart = { scale: 1, x: 0, y: 0 };
+  private camTarget = { scale: 1, x: 0, y: 0 };
+  private camCurrent = { scale: 1, x: 0, y: 0 };
+  private camDuration = 0;
+  private camElapsed = 0;
+  private blackoutTarget = 0;
+  private blackoutAlpha = 0;
+  private fadeAlpha = 0;
+  private fadeColor = 0x000000;
+  private vignetteAlpha = 0;
+
+  private mouthTimer = 0;
+  private mouthCycleIndex = 0;
+  private renderToken = 0;
+
+  constructor(hostEl: HTMLElement, manifest: GameManifest, audio: AudioController) {
+    this.manifest = manifest;
+    this.audio = audio;
+
+    this.app = new Application({
+      resizeTo: hostEl,
+      backgroundColor: 0x090b12,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+    });
+    hostEl.appendChild(this.app.view as HTMLCanvasElement);
+
+    this.actorsLayer.sortableChildren = true;
+    this.greyFilter.desaturate();
+
+    this.bgSprite.anchor.set(0.5);
+    this.cameraLayer.addChild(this.bgSprite, this.actorsLayer, this.cgLayer);
+    this.rootLayer.addChild(
+      this.cameraLayer,
+      this.blackoutOverlay,
+      this.vignetteOverlay,
+      this.fadeOverlay,
+    );
+    this.app.stage.addChild(this.rootLayer);
+
+    this.drawVignette();
+    this.app.renderer.on('resize', () => this.handleResize());
+    this.app.ticker.add((delta) => this.tick(delta));
+    this.handleResize();
+  }
+
+  public destroy(): void {
+    this.app.destroy(true, { children: true });
+  }
+
+  private handleResize(): void {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    this.cameraLayer.position.set(w / 2, h / 2);
+
+    this.blackoutOverlay.clear();
+    this.blackoutOverlay.beginFill(0x000000, 1);
+    this.blackoutOverlay.drawRect(0, 0, w, h);
+    this.blackoutOverlay.endFill();
+
+    this.fadeOverlay.clear();
+    this.fadeOverlay.beginFill(this.fadeColor, 1);
+    this.fadeOverlay.drawRect(0, 0, w, h);
+    this.fadeOverlay.endFill();
+
+    this.drawVignette();
+    this.fitBackgroundSprite();
+    this.layoutActors(true);
+    this.layoutCg();
+  }
+
+  private drawVignette(): void {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    this.vignetteOverlay.clear();
+    const border = Math.round(Math.min(w, h) * 0.08);
+    this.vignetteOverlay.lineStyle(border, 0x000000, 0.55);
+    this.vignetteOverlay.drawRect(0, 0, w, h);
+  }
+
+  private fitBackgroundSprite(): void {
+    const tex = this.bgSprite.texture;
+    if (!tex || tex === Texture.EMPTY || tex.width <= 1) return;
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    // 取 Cover 比例再留 34% 镜头推拉与左右跟拍余量，确保切换说话人机位时不露黑边
+    const scale = Math.max(w / tex.width, h / tex.height) * 1.34;
+    this.bgSprite.scale.set(scale);
+    this.bgSprite.position.set(0, 0);
+  }
+
+  private layoutCg(): void {
+    if (!this.activeCgSpine) return;
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const data = this.activeCgSpine.skeleton.data;
+    const refW = data.width > 100 ? data.width : 1920;
+    const refH = data.height > 100 ? data.height : 1080;
+    const s = Math.max(w / refW, h / refH) * 1.02;
+    this.activeCgSpine.scale.set(s);
+    this.activeCgSpine.position.set(0, h * 0.5);
+  }
+
+  private layoutActors(immediate = false): void {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const count = this.activeActors.size;
+
+    for (const slot of this.activeActors.values()) {
+      const tr = resolveActorSlotTransform(slot.position || '1', count, slot.slotIndex);
+      const targetX = (tr.xRatio - 0.5) * w;
+      let targetY = (tr.yRatio - 0.5) * h;
+      // 基准高度取屏幕高度 94%，让头部上方留出约 8%~12% 的空间不擦顶
+      const desiredHeight = h * 0.94 * tr.scale;
+      let normScale = slot.baseHeight > 50 ? desiredHeight / slot.baseHeight : 0.42 * tr.scale;
+
+      // 头顶防裁切安全保护：确保头顶距离屏幕上沿至少保留 7% 屏幕高度留白
+      const headTopY = targetY + slot.boundsTopOffset * normScale;
+      const safeTop = -h * 0.43;
+      if (headTopY < safeTop) {
+        const overflow = safeTop - headTopY;
+        if (overflow < h * 0.08) {
+          targetY += overflow;
+        } else {
+          const maxScale = (targetY - safeTop) / Math.max(1, -slot.boundsTopOffset);
+          normScale = Math.min(normScale, maxScale);
+        }
+      }
+
+      slot.targetX = targetX;
+      slot.targetY = targetY;
+      slot.targetScale = normScale;
+      if (immediate) {
+        slot.spine.position.set(targetX, targetY);
+        slot.spine.scale.set(normScale);
+      }
+    }
+  }
+
+  public async renderLine(line: SceneLine): Promise<void> {
+    const token = ++this.renderToken;
+
+    // 1. 背景加载与切换
+    if (line.backgroundPath && line.backgroundPath !== this.currentBgPath) {
+      this.currentBgPath = line.backgroundPath;
+      try {
+        const tex = await loadBackgroundTexture(line.backgroundPath);
+        if (token !== this.renderToken) return;
+        this.bgSprite.texture = tex;
+        this.fitBackgroundSprite();
+      } catch {
+        // 忽略偶发缺失图
+      }
+    } else if (!line.backgroundPath) {
+      this.currentBgPath = null;
+      this.bgSprite.texture = Texture.EMPTY;
+    }
+
+    // 2. 动态 CG（如隐藏章 twoxtwo2）
+    if (line.sameStemCg && this.manifest.cg[line.sameStemCg]) {
+      await this.showDynamicCg(line.sameStemCg, token);
+      if (token !== this.renderToken) return;
+      this.actorsLayer.visible = false;
+    } else {
+      this.hideDynamicCg();
+      this.actorsLayer.visible = true;
+      await this.syncActors(line.actors, line.speakerKey, token);
+      if (token !== this.renderToken) return;
+    }
+
+    // 3. 镜头与黑幕状态
+    const cam = line.camera;
+    const fromPose = parseCameraToken(cam?.from, line.actors);
+    const toPose = parseCameraToken(cam?.to, line.actors);
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+
+    this.camStart = {
+      scale: fromPose.scale,
+      x: fromPose.offsetX * w,
+      y: fromPose.offsetY * h,
+    };
+    this.camTarget = {
+      scale: toPose.scale,
+      x: toPose.offsetX * w,
+      y: toPose.offsetY * h,
+    };
+    this.camDuration = Math.max(0, cam?.time ?? 0);
+    this.camElapsed = 0;
+
+    if (this.camDuration <= 0.05) {
+      this.camCurrent = { ...this.camTarget };
+    } else {
+      this.camCurrent = { ...this.camStart };
+    }
+    this.blackoutTarget = toPose.isBlack ? 1 : 0;
+    if (fromPose.isBlack && toPose.isBlack) {
+      this.blackoutAlpha = 1;
+    }
+
+    // 4. 淡入淡出（black / white）
+    if (line.fade === 'black' || line.fade === 'white') {
+      this.fadeColor = line.fade === 'white' ? 0xffffff : 0x000000;
+      this.fadeOverlay.clear();
+      this.fadeOverlay.beginFill(this.fadeColor, 1);
+      this.fadeOverlay.drawRect(0, 0, w, h);
+      this.fadeOverlay.endFill();
+      this.fadeAlpha = 1.0;
+    }
+
+    // 5. 滤镜（blur_low/middle/high, grey, vignetting）
+    const activeFilters = [];
+    let blurStrength = 0;
+    if (line.filters.includes('blur_low')) blurStrength = 2.5;
+    if (line.filters.includes('blur_middle')) blurStrength = 5.5;
+    if (line.filters.includes('blur_high')) blurStrength = 10;
+    if (blurStrength > 0) {
+      this.blurFilter.blur = blurStrength;
+      activeFilters.push(this.blurFilter);
+    }
+    if (line.filters.includes('grey')) {
+      activeFilters.push(this.greyFilter);
+    }
+    this.cameraLayer.filters = activeFilters.length > 0 ? activeFilters : null;
+    this.vignetteAlpha = line.filters.includes('vignetting') ? 1 : 0;
+  }
+
+  private async showDynamicCg(cgId: string, token: number): Promise<void> {
+    if (this.activeCgId === cgId && this.activeCgSpine) {
+      this.cgLayer.visible = true;
+      return;
+    }
+    this.hideDynamicCg();
+    const cgInfo = this.manifest.cg[cgId];
+    if (!cgInfo) return;
+    try {
+      const data = await loadSpineData(
+        `cg:${cgId}`,
+        cgInfo.skeletonPath,
+        cgInfo.atlasPath,
+        cgInfo.texturePaths,
+      );
+      if (token !== this.renderToken) return;
+      const spine = createSpineInstance(data);
+      const anim = cgInfo.animations.includes('idle') ? 'idle' : cgInfo.animations[0];
+      if (anim) spine.state.setAnimation(0, anim, true);
+      this.activeCgId = cgId;
+      this.activeCgSpine = spine;
+      this.cgLayer.addChild(spine);
+      this.cgLayer.visible = true;
+      this.layoutCg();
+    } catch (err) {
+      console.warn('动态 CG 加载失败:', cgId, err);
+    }
+  }
+
+  private hideDynamicCg(): void {
+    if (this.activeCgSpine) {
+      this.cgLayer.removeChildren();
+      this.activeCgSpine.destroy();
+      this.activeCgSpine = null;
+    }
+    this.activeCgId = null;
+    this.cgLayer.visible = false;
+  }
+
+  private async syncActors(actors: SceneActor[], speakerKey: string | null, token: number): Promise<void> {
+    const nextKeys = new Set(actors.map((a) => `${a.asset}#${a.position}`));
+
+    // 移除已退场的演员
+    for (const [k, slot] of Array.from(this.activeActors.entries())) {
+      if (!nextKeys.has(k)) {
+        this.actorsLayer.removeChild(slot.spine);
+        slot.spine.destroy();
+        this.activeActors.delete(k);
+      }
+    }
+
+    // 加载或更新在场演员
+    for (let idx = 0; idx < actors.length; idx++) {
+      const actor = actors[idx];
+      const slotKey = `${actor.asset}#${actor.position}`;
+      const isSpeaking =
+        !!speakerKey &&
+        (speakerKey === actor.actorKey ||
+          (actors.length === 1 && !speakerKey.startsWith('<') && speakerKey !== 'Self'));
+
+      let slot = this.activeActors.get(slotKey);
+      if (!slot) {
+        const model = this.manifest.spine[actor.asset];
+        if (!model) continue;
+        try {
+          const data = await loadSpineData(
+            `char:${actor.asset}`,
+            model.skeletonPath,
+            model.atlasPath,
+            model.texturePaths,
+          );
+          if (token !== this.renderToken) return;
+
+          const spine = createSpineInstance(data);
+          spine.name = actor.position;
+
+          // 预先设置默认动画以准确测量骨架包围盒高度
+          const initAnim = this.pickAnimation(data, actor.animation);
+          spine.state.setAnimation(0, initAnim, true);
+          spine.update(0.016);
+          spine.skeleton.updateWorldTransform();
+
+          const bounds = spine.getLocalBounds();
+          const baseHeight = bounds.height > 80 ? bounds.height : 1200;
+          // 脚底锚定到 (0, 0)，水平中心优先对齐面部/五官附件均值而非整身包围盒，防止长发/武器/坐姿椅脚拖拽人脸偏移
+          const faceCenterX = this.computeSpineFaceCenterX(spine, bounds.y, bounds.height, bounds.width);
+          const pivotY = bounds.y + bounds.height;
+          spine.pivot.set(faceCenterX, pivotY);
+          const boundsTopOffset = bounds.y - pivotY; // 负值，代表头顶相对脚底高度
+
+          const hasTalkAnims = model.animations.includes('talk_a');
+          slot = {
+            asset: actor.asset,
+            actorKey: actor.actorKey,
+            position: actor.position,
+            slotIndex: idx,
+            spine,
+            baseScale: 1,
+            baseHeight,
+            boundsTopOffset,
+            currentAnim: initAnim,
+            targetX: 0,
+            targetY: 0,
+            targetScale: 1,
+            isSpeaking,
+            hasTalkAnims,
+            currentMouthAnim: null,
+          };
+          spine.alpha = 0;
+          this.activeActors.set(slotKey, slot);
+          this.actorsLayer.addChild(spine);
+        } catch (err) {
+          console.warn('角色 Spine 加载失败:', actor.asset, err);
+          continue;
+        }
+      }
+
+      if (slot) {
+        slot.position = actor.position;
+        slot.slotIndex = idx;
+        slot.isSpeaking = isSpeaking;
+        slot.spine.zIndex = isSpeaking ? 10 : 1;
+        slot.spine.tint = isSpeaking || actors.length <= 1 ? 0xffffff : 0xb8becf;
+
+        const targetAnim = this.pickAnimation(slot.spine.skeleton.data, actor.animation);
+        if (slot.currentAnim !== targetAnim) {
+          slot.currentAnim = targetAnim;
+          slot.spine.state.setAnimation(0, targetAnim, true);
+        }
+      }
+    }
+
+    this.layoutActors(false);
+  }
+
+  private computeSpineFaceCenterX(
+    spine: Spine,
+    boundsY: number,
+    boundsHeight: number,
+    boundsWidth: number,
+  ): number {
+    // PixiJS 中 Y 轴向下，boundsY 为头顶负坐标；脸部五官位于顶部 45% 区域内
+    const headCutY = boundsY + boundsHeight * 0.45;
+    const faceXs: number[] = [];
+    const verts: number[] = [];
+
+    for (const slot of spine.skeleton.drawOrder) {
+      const att = slot.getAttachment();
+      if (!att) continue;
+      const key = `${slot.data.name} ${att.name}`.toLowerCase();
+      if (!/(eye|mouth|brow|face|nose|cheek)/.test(key)) continue;
+
+      if (att instanceof RegionAttachment) {
+        verts.length = 8;
+        att.computeWorldVertices(slot, verts, 0, 2);
+      } else if (att instanceof MeshAttachment) {
+        const len = att.worldVerticesLength || 0;
+        if (len < 2) continue;
+        verts.length = len;
+        att.computeWorldVertices(slot, 0, len, verts, 0, 2);
+      } else {
+        continue;
+      }
+
+      let sumX = 0;
+      let sumY = 0;
+      const count = verts.length / 2;
+      for (let i = 0; i < verts.length; i += 2) {
+        sumX += verts[i];
+        sumY += verts[i + 1];
+      }
+      if (count > 0 && sumY / count <= headCutY) {
+        faceXs.push(sumX / count);
+      }
+    }
+
+    if (faceXs.length === 0) return 0;
+    const avg = faceXs.reduce((a, b) => a + b, 0) / faceXs.length;
+    const limit = Math.max(120, boundsWidth * 0.22);
+    return Math.max(-limit, Math.min(limit, avg));
+  }
+
+  private pickAnimation(data: Spine['skeleton']['data'], requested: string): string {
+    if (data.findAnimation(requested)) return requested;
+    const stripped = requested.replace(/\d+$/, '');
+    if (stripped && data.findAnimation(stripped)) return stripped;
+    if (data.findAnimation('idle')) return 'idle';
+    return data.animations[0]?.name || 'idle';
+  }
+
+  private tick(deltaFrames: number): void {
+    const dt = deltaFrames / 60;
+
+    // 1. 镜头插值
+    if (this.camDuration > 0 && this.camElapsed < this.camDuration) {
+      this.camElapsed = Math.min(this.camDuration, this.camElapsed + dt);
+      const t = this.camElapsed / this.camDuration;
+      const ease = 1 - Math.pow(1 - t, 3);
+      this.camCurrent.scale = this.camStart.scale + (this.camTarget.scale - this.camStart.scale) * ease;
+      this.camCurrent.x = this.camStart.x + (this.camTarget.x - this.camStart.x) * ease;
+      this.camCurrent.y = this.camStart.y + (this.camTarget.y - this.camStart.y) * ease;
+    }
+    this.cameraLayer.scale.set(this.camCurrent.scale);
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    this.cameraLayer.position.set(w / 2 + this.camCurrent.x, h / 2 + this.camCurrent.y);
+
+    // 2. 遮罩平滑
+    this.blackoutAlpha += (this.blackoutTarget - this.blackoutAlpha) * Math.min(1, dt * 10);
+    this.blackoutOverlay.alpha = this.blackoutAlpha;
+    this.blackoutOverlay.visible = this.blackoutAlpha > 0.01;
+
+    if (this.fadeAlpha > 0) {
+      this.fadeAlpha = Math.max(0, this.fadeAlpha - dt * 1.9);
+    }
+    this.fadeOverlay.alpha = this.fadeAlpha;
+    this.fadeOverlay.visible = this.fadeAlpha > 0.01;
+
+    this.vignetteOverlay.alpha += (this.vignetteAlpha - this.vignetteOverlay.alpha) * Math.min(1, dt * 8);
+    this.vignetteOverlay.visible = this.vignetteOverlay.alpha > 0.01;
+
+    // 3. 演员位移动画与 Track 1 实时语音口型
+    const voiceAmp = this.audio.getVoiceAmplitude();
+    const isVoiceOn = this.audio.getIsVoicePlaying();
+    this.mouthTimer += dt;
+    const mouthShapes = ['talk_a', 'talk_i', 'talk_u', 'talk_a'];
+
+    for (const slot of this.activeActors.values()) {
+      slot.spine.alpha = Math.min(1, slot.spine.alpha + dt * 5.5);
+      slot.spine.x += (slot.targetX - slot.spine.x) * Math.min(1, dt * 10);
+      slot.spine.y += (slot.targetY - slot.spine.y) * Math.min(1, dt * 10);
+      const curScale = slot.spine.scale.x || slot.targetScale;
+      const nextScale = curScale + (slot.targetScale - curScale) * Math.min(1, dt * 10);
+      slot.spine.scale.set(nextScale);
+
+      if (slot.hasTalkAnims) {
+        if (slot.isSpeaking && isVoiceOn && voiceAmp > 0.09) {
+          if (this.mouthTimer > 0.12) {
+            this.mouthTimer = 0;
+            this.mouthCycleIndex = (this.mouthCycleIndex + 1) % mouthShapes.length;
+            const targetMouth = mouthShapes[this.mouthCycleIndex];
+            if (slot.currentMouthAnim !== targetMouth) {
+              slot.currentMouthAnim = targetMouth;
+              try {
+                slot.spine.state.setAnimation(1, targetMouth, true);
+              } catch {
+                // 忽略个别模型口型轨差异
+              }
+            }
+          }
+        } else if (slot.currentMouthAnim !== null) {
+          slot.currentMouthAnim = null;
+          try {
+            slot.spine.state.setEmptyAnimation(1, 0.12);
+          } catch {
+            // 忽略
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 相册弹窗内的独立动态 CG（twoxtwo1 / twoxtwo2）实时预览器
+ */
+export class DynamicCgPreview {
+  private app: Application;
+  private cgSpine: Spine | null = null;
+  private fitMode: 'contain' | 'cover';
+
+  constructor(hostEl: HTMLElement, fitMode: 'contain' | 'cover' = 'contain') {
+    this.fitMode = fitMode;
+    this.app = new Application({
+      resizeTo: hostEl,
+      backgroundColor: 0x05070d,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+    });
+    hostEl.appendChild(this.app.view as HTMLCanvasElement);
+    this.app.renderer.on('resize', () => this.fit());
+  }
+
+  public async loadCg(
+    id: string,
+    skeletonPath: string,
+    atlasPath: string,
+    texturePaths: string[],
+  ): Promise<void> {
+    if (this.cgSpine) {
+      this.app.stage.removeChildren();
+      this.cgSpine.destroy();
+      this.cgSpine = null;
+    }
+    const data = await loadSpineData(`cg:${id}`, skeletonPath, atlasPath, texturePaths);
+    const spine = createSpineInstance(data);
+    const anim = data.findAnimation('idle') ? 'idle' : data.animations[0]?.name;
+    if (anim) spine.state.setAnimation(0, anim, true);
+    this.cgSpine = spine;
+    this.app.stage.addChild(spine);
+    this.fit();
+  }
+
+  private fit(): void {
+    if (!this.cgSpine) return;
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const data = this.cgSpine.skeleton.data;
+    const refW = data.width > 100 ? data.width : 1920;
+    const refH = data.height > 100 ? data.height : 1080;
+    // cover 模式按画面有效构图区对齐：使两位角色上半身与手部完整落入主视觉区，不沉在屏底被裁切
+    const scale =
+      this.fitMode === 'cover'
+        ? Math.max(w / refW, h / refH) * 1.04
+        : Math.min(w / refW, h / refH);
+    this.cgSpine.scale.set(scale);
+    const drawH = refH * scale;
+    const yOffset = this.fitMode === 'cover' ? h + drawH * 0.04 : h - (h - drawH) / 2;
+    this.cgSpine.position.set(this.fitMode === 'cover' ? w * 0.54 : w / 2, yOffset);
+  }
+
+  public destroy(): void {
+    this.app.destroy(true, { children: true });
+  }
+}
