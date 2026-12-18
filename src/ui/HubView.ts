@@ -165,9 +165,17 @@ export class HubView {
       if (themeBgmKey) this.audio.playExplicitBgm(themeBgmKey);
     });
 
-    this.container.querySelector('#hub-fullscreen-btn')?.addEventListener('click', () => {
+    const fullscreen = this.container.querySelector<HTMLButtonElement>('#hub-fullscreen-btn');
+    if (fullscreen && !window.nikkeHost && !document.fullscreenEnabled) fullscreen.hidden = true;
+    fullscreen?.addEventListener('click', () => {
       this.audio.playUiSfx('uis_button', { gain: 0.65 });
-      void window.nikkeHost?.toggleFullscreen();
+      if (window.nikkeHost) {
+        void window.nikkeHost.toggleFullscreen();
+      } else if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      } else if (document.fullscreenEnabled) {
+        void document.documentElement.requestFullscreen().catch(() => {});
+      }
     });
 
     this.container.querySelector('#hub-flow-btn')?.addEventListener('click', () => {

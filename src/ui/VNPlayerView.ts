@@ -98,7 +98,9 @@ export class VNPlayerView {
 
     this.container.innerHTML = `
       <div class="vn-screen" id="vn-screen">
-        <div class="vn-stage-host" id="vn-stage-host"></div>
+        <div class="vn-stage-host" id="vn-stage-host">
+          <div class="vn-actor-safe-frame" aria-hidden="true"></div>
+        </div>
 
         <div class="vn-topbar" id="vn-topbar">
           <div class="vn-topbar__left">
@@ -111,7 +113,9 @@ export class VNPlayerView {
             <button class="vn-ctrl-btn" id="vn-skip-btn">SKIP</button>
             <button class="vn-ctrl-btn" id="vn-log-btn">LOG</button>
             <button class="vn-ctrl-btn" id="vn-save-btn">存/读档</button>
-            <button class="vn-ctrl-btn" id="vn-hide-btn">隐藏界面</button>
+            <button class="vn-ctrl-btn" id="vn-hide-btn" aria-label="隐藏界面">
+              <span class="vn-hide-full">隐藏界面</span><span class="vn-hide-compact">隐藏</span>
+            </button>
           </div>
         </div>
 
@@ -141,7 +145,10 @@ export class VNPlayerView {
       this.stage = null;
     }
     if (this.stageHostEl) {
-      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio);
+      const guide = this.stageHostEl.querySelector<HTMLElement>('.vn-actor-safe-frame');
+      const toolbar = this.container.querySelector<HTMLElement>('#vn-topbar');
+      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio,
+        guide && toolbar ? { guide, toolbar } : undefined);
     }
 
     this.bindEvents();
@@ -290,6 +297,7 @@ export class VNPlayerView {
 
   private toggleHideUi(hide: boolean): void {
     this.isUiHidden = hide;
+    this.container.querySelector('#vn-screen')?.classList.toggle('is-ui-hidden', hide);
     const top = this.container.querySelector('#vn-topbar') as HTMLElement | null;
     const box = this.container.querySelector('#vn-dialogue-wrap') as HTMLElement | null;
     if (top) top.style.opacity = hide ? '0' : '1';
@@ -411,6 +419,7 @@ export class VNPlayerView {
     this.fullText = text;
     if (!this.textEl) return;
 
+    this.textEl.scrollTop = 0;
     const speed = this.isSkip ? 0 : this.store.state.settings.textSpeedMs;
     if (speed <= 0 || text.length === 0) {
       this.isTyping = false;
