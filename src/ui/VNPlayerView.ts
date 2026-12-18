@@ -98,7 +98,9 @@ export class VNPlayerView {
 
     this.container.innerHTML = `
       <div class="vn-screen" id="vn-screen">
-        <div class="vn-stage-host" id="vn-stage-host"></div>
+        <div class="vn-stage-host" id="vn-stage-host">
+          <div class="vn-actor-safe-frame" aria-hidden="true"></div>
+        </div>
 
         <div class="vn-topbar" id="vn-topbar">
           <div class="vn-topbar__left">
@@ -143,7 +145,10 @@ export class VNPlayerView {
       this.stage = null;
     }
     if (this.stageHostEl) {
-      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio);
+      const guide = this.stageHostEl.querySelector<HTMLElement>('.vn-actor-safe-frame');
+      const toolbar = this.container.querySelector<HTMLElement>('#vn-topbar');
+      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio,
+        guide && toolbar ? { guide, toolbar } : undefined);
     }
 
     this.bindEvents();

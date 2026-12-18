@@ -7,11 +7,29 @@ import {
   Sprite,
   Texture,
 } from 'pixi.js';
-import { MeshAttachment, RegionAttachment, type Spine } from '@pixi-spine/all-4.1';
+import {
+  AlphaTimeline, EventTimeline, MeshAttachment, RegionAttachment,
+  RGB2Timeline, RGBA2Timeline, RGBATimeline, RGBTimeline, type Spine,
+} from '@pixi-spine/all-4.1';
 import { AudioController } from '../core/audio';
 import { parseCameraToken, resolveActorSlotTransform } from '../core/camera';
 import type { GameManifest, SceneActor, SceneLine } from '../types';
 import { createSpineInstance, loadBackgroundTexture, loadSpineData } from './SpineLoader';
+import {
+  composePortraitPair,
+  composePortraitPose,
+  neutralPortraitPose,
+  type ActorPose,
+  type PortraitActorBounds,
+  type PortraitActorFrame,
+} from './portraitActorLayout';
+import type { Rect } from './anonymousDuet';
+import { composeAnonymousPortraitDuet } from './portraitDuet';
+
+interface PortraitGuides {
+  guide: HTMLElement;
+  toolbar: HTMLElement;
+}
 
 interface ActiveActorSlot {
   asset: string;
@@ -22,6 +40,9 @@ interface ActiveActorSlot {
   baseScale: number;
   baseHeight: number;
   boundsTopOffset: number;
+  portraitBounds: PortraitActorBounds;
+  staticPortraitEnvelope: Rect | null;
+  portraitPose: ActorPose | null;
   currentAnim: string;
   targetX: number;
   targetY: number;
@@ -73,8 +94,16 @@ export class StageRenderer {
   private mouthTimer = 0;
   private mouthCycleIndex = 0;
   private renderToken = 0;
+  private portraitFrame: PortraitActorFrame | null = null;
+  private portraitObserver: ResizeObserver | null = null;
+  private portraitDuet: { left: ActiveActorSlot; right: ActiveActorSlot; stable: boolean } | null = null;
 
-  constructor(hostEl: HTMLElement, manifest: GameManifest, audio: AudioController) {
+  constructor(
+    private readonly hostEl: HTMLElement,
+    manifest: GameManifest,
+    audio: AudioController,
+    private readonly portraitGuides?: PortraitGuides,
+  ) {
     this.manifest = manifest;
     this.audio = audio;
 
@@ -104,13 +133,47 @@ export class StageRenderer {
     this.app.renderer.on('resize', () => this.handleResize());
     this.app.ticker.add((delta) => this.tick(delta));
     this.handleResize();
+    if (portraitGuides && typeof ResizeObserver !== 'undefined') {
+      this.portraitObserver = new ResizeObserver(() => {
+        // Observe the safe guides, not the dialogue. No DOM writes here.
+        const wasPortrait = this.portraitFrame !== null;
+        this.measurePortraitFrame();
+        if (this.portraitFrame || wasPortrait) this.layoutActors(true);
+      });
+      this.portraitObserver.observe(portraitGuides.guide);
+      this.portraitObserver.observe(portraitGuides.toolbar);
+    }
   }
 
   public destroy(): void {
+    this.portraitObserver?.disconnect();
     this.app.destroy(true, { children: true });
   }
 
+  private measurePortraitFrame(): void {
+    this.portraitFrame = null;
+    if (!this.portraitGuides) return;
+    const { guide, toolbar } = this.portraitGuides;
+    if (!guide.offsetWidth) return; // Displayed only by the compact portrait media query.
+    const host = this.hostEl.getBoundingClientRect();
+    if (!host.width || !host.height) return;
+    const rect = guide.getBoundingClientRect();
+    const { width, height } = this.app.screen;
+    const sx = width / host.width;
+    const sy = height / host.height;
+    const top = (toolbar.getBoundingClientRect().bottom - host.top + 8) * sy;
+    const feet = (rect.bottom - host.top) * sy;
+    const faceBottom = feet - parseFloat(getComputedStyle(guide).paddingBottom) * sy;
+    if (!(faceBottom > top && feet > faceBottom)) return;
+    this.portraitFrame = {
+      width, height, top, feet, faceBottom,
+      left: (rect.left - host.left) * sx,
+      right: (rect.right - host.left) * sx,
+    };
+  }
+
   private handleResize(): void {
+    this.measurePortraitFrame();
     const w = this.app.screen.width;
     const h = this.app.screen.height;
     this.cameraLayer.position.set(w / 2, h / 2);
@@ -170,6 +233,15 @@ export class StageRenderer {
 
     for (const slot of this.activeActors.values()) {
       const tr = resolveActorSlotTransform(slot.position || '1', count, slot.slotIndex);
+      if (this.portraitFrame) {
+        const neutral = neutralPortraitPose(this.portraitFrame, slot.portraitBounds, tr.xRatio, tr.scale, count);
+        slot.targetX = neutral.x;
+        slot.targetY = neutral.y;
+        slot.targetScale = neutral.scale;
+        if (immediate || !slot.portraitPose) slot.portraitPose = neutral;
+        continue;
+      }
+      slot.portraitPose = null;
       const targetX = (tr.xRatio - 0.5) * w;
       let targetY = (tr.yRatio - 0.5) * h;
       // 基准高度取屏幕高度 94%，让头部上方留出约 8%~12% 的空间不擦顶
@@ -372,10 +444,16 @@ export class StageRenderer {
           const bounds = spine.getLocalBounds();
           const baseHeight = bounds.height > 80 ? bounds.height : 1200;
           // 脚底锚定到 (0, 0)，水平中心优先对齐面部/五官附件均值而非整身包围盒，防止长发/武器/坐姿椅脚拖拽人脸偏移
-          const faceCenterX = this.computeSpineFaceCenterX(spine, bounds.y, bounds.height, bounds.width);
+          const faceAnchor = this.computeSpineFaceAnchor(spine, bounds.y, bounds.height, bounds.width);
+          const faceCenterX = faceAnchor.x;
           const pivotY = bounds.y + bounds.height;
           spine.pivot.set(faceCenterX, pivotY);
           const boundsTopOffset = bounds.y - pivotY; // 负值，代表头顶相对脚底高度
+          // A first-pose envelope is safe here only if animation and blending
+          // can never move bones, replace attachments or deform the geometry.
+          const staticGeometry = data.animations.every(anim => anim.timelines.every(t =>
+            t instanceof AlphaTimeline || t instanceof RGBTimeline || t instanceof RGBATimeline ||
+            t instanceof RGB2Timeline || t instanceof RGBA2Timeline || t instanceof EventTimeline));
 
           const hasTalkAnims = model.animations.includes('talk_a');
           slot = {
@@ -387,6 +465,19 @@ export class StageRenderer {
             baseScale: 1,
             baseHeight,
             boundsTopOffset,
+            portraitBounds: {
+              // Match the old height fallback for a temporarily empty first pose.
+              height: baseHeight,
+              leftOfPivot: bounds.width > 1 ? Math.max(1, faceCenterX - bounds.x) : baseHeight * 0.25,
+              rightOfPivot: bounds.width > 1 ? Math.max(1, bounds.x + bounds.width - faceCenterX) : baseHeight * 0.25,
+              face: faceAnchor.face,
+            },
+            staticPortraitEnvelope: staticGeometry && bounds.width > 1 && bounds.height > 1 &&
+              [bounds.x, bounds.y, bounds.width, bounds.height, faceCenterX, pivotY].every(Number.isFinite)
+              ? { left: bounds.x - faceCenterX, right: bounds.x + bounds.width - faceCenterX,
+                  top: boundsTopOffset, bottom: 0 }
+              : null,
+            portraitPose: null,
             currentAnim: initAnim,
             targetX: 0,
             targetY: 0,
@@ -420,17 +511,38 @@ export class StageRenderer {
     }
 
     this.layoutActors(false);
+    if (token === this.renderToken) this.trackPortraitDuet(actors);
   }
 
-  private computeSpineFaceCenterX(
+  private trackPortraitDuet(actors: SceneActor[]): void {
+    const left = actors[0] && this.activeActors.get(`${actors[0].asset}#${actors[0].position}`);
+    const right = actors[1] && this.activeActors.get(`${actors[1].asset}#${actors[1].position}`);
+    if (actors.length !== 2 || this.activeActors.size !== 2 || !left || !right || left === right ||
+        !left.staticPortraitEnvelope || !right.staticPortraitEnvelope ||
+        (left.portraitBounds.face && right.portraitBounds.face)) {
+      this.portraitDuet = null;
+      return;
+    }
+    const previous = this.portraitDuet;
+    // Keep an authored slot crossing on the legacy transition path for this
+    // same pair, even after its visual positions have settled.
+    const swapped = previous?.left === right && previous?.right === left;
+    const same = previous?.left === left && previous?.right === right;
+    this.portraitDuet = { left, right, stable: !swapped && !(same && !previous?.stable) };
+  }
+
+  private computeSpineFaceAnchor(
     spine: Spine,
     boundsY: number,
     boundsHeight: number,
     boundsWidth: number,
-  ): number {
+  ): { x: number; face?: PortraitActorBounds['face'] } {
     // PixiJS 中 Y 轴向下，boundsY 为头顶负坐标；脸部五官位于顶部 45% 区域内
     const headCutY = boundsY + boundsHeight * 0.45;
     const faceXs: number[] = [];
+    let sumFaceY = 0;
+    let minFaceX = Infinity;
+    let maxFaceX = -Infinity;
     const verts: number[] = [];
 
     for (const slot of spine.skeleton.drawOrder) {
@@ -460,13 +572,23 @@ export class StageRenderer {
       }
       if (count > 0 && sumY / count <= headCutY) {
         faceXs.push(sumX / count);
+        sumFaceY += sumY / count;
+        for (let i = 0; i < verts.length; i += 2) {
+          minFaceX = Math.min(minFaceX, verts[i]);
+          maxFaceX = Math.max(maxFaceX, verts[i]);
+        }
       }
     }
 
-    if (faceXs.length === 0) return 0;
+    if (faceXs.length === 0) return { x: 0 };
     const avg = faceXs.reduce((a, b) => a + b, 0) / faceXs.length;
     const limit = Math.max(120, boundsWidth * 0.22);
-    return Math.max(-limit, Math.min(limit, avg));
+    const x = Math.max(-limit, Math.min(limit, avg));
+    const fromTop = sumFaceY / faceXs.length - boundsY;
+    // Hints are optional: an unusually broad attachment (hair/prop in a
+    // generic "face" slot) is not enough to switch to paired eye alignment.
+    if (fromTop < 0 || maxFaceX - minFaceX > boundsWidth * 0.65) return { x };
+    return { x, face: { fromTop, left: Math.max(0, x - minFaceX), right: Math.max(0, maxFaceX - x) } };
   }
 
   private pickAnimation(data: Spine['skeleton']['data'], requested: string): string {
@@ -475,6 +597,44 @@ export class StageRenderer {
     if (stripped && data.findAnimation(stripped)) return stripped;
     if (data.findAnimation('idle')) return 'idle';
     return data.animations[0]?.name || 'idle';
+  }
+
+  private updatePortraitActors(frame: PortraitActorFrame, ease: number): void {
+    const actors = [];
+    for (const slot of this.activeActors.values()) {
+      const neutral = slot.portraitPose;
+      if (!neutral) continue;
+      neutral.x += (slot.targetX - neutral.x) * ease;
+      neutral.y += (slot.targetY - neutral.y) * ease;
+      neutral.scale += (slot.targetScale - neutral.scale) * ease;
+      actors.push({ slot, bounds: slot.portraitBounds, pose: neutral, opacity: slot.spine.alpha });
+    }
+    const d = this.portraitDuet;
+    // A new line may still be loading its background. Keep the current
+    // joint pose until the actual on-screen instances or their slots change.
+    if (actors.length === 2 && this.activeActors.size === 2 && d?.stable && this.actorsLayer.visible &&
+        d.left.slotIndex === 0 && d.right.slotIndex === 1 &&
+        actors.every(({ slot }) => slot === d.left || slot === d.right) &&
+        d.left.portraitPose && d.right.portraitPose && d.left.staticPortraitEnvelope && d.right.staticPortraitEnvelope &&
+        [d.left, d.right].every(({ spine }) => spine.rotation === 0 && spine.skew.x === 0 && spine.skew.y === 0)) {
+      const joint = composeAnonymousPortraitDuet(frame,
+        { local: d.left.staticPortraitEnvelope, neutral: d.left.portraitPose, mediumScale: d.left.targetScale },
+        { local: d.right.staticPortraitEnvelope, neutral: d.right.portraitPose, mediumScale: d.right.targetScale },
+        this.camCurrent);
+      if (joint) {
+        for (const [i, slot] of [d.left, d.right].entries()) {
+          slot.spine.position.set(joint[i].x, joint[i].y);
+          slot.spine.scale.set(joint[i].scale);
+        }
+        return;
+      }
+    }
+    const pair = actors.length === 2 ? composePortraitPair(frame, actors[0], actors[1], this.camCurrent) : null;
+    for (const [i, actor] of actors.entries()) {
+      const composed = pair?.[i] ?? composePortraitPose(frame, actor.bounds, actor.pose, this.camCurrent);
+      actor.slot.spine.position.set(composed.x, composed.y);
+      actor.slot.spine.scale.set(composed.scale);
+    }
   }
 
   private tick(deltaFrames: number): void {
@@ -514,13 +674,18 @@ export class StageRenderer {
     this.mouthTimer += dt;
     const mouthShapes = ['talk_a', 'talk_i', 'talk_u', 'talk_a'];
 
+    const easePose = Math.min(1, dt * 10);
+    // Ease in camera-local space before making the final screen-space composition.
+    if (this.portraitFrame) this.updatePortraitActors(this.portraitFrame, easePose);
     for (const slot of this.activeActors.values()) {
+      if (this.portraitFrame && !slot.portraitPose) continue; // Wait until the full cast is laid out.
       slot.spine.alpha = Math.min(1, slot.spine.alpha + dt * 5.5);
-      slot.spine.x += (slot.targetX - slot.spine.x) * Math.min(1, dt * 10);
-      slot.spine.y += (slot.targetY - slot.spine.y) * Math.min(1, dt * 10);
-      const curScale = slot.spine.scale.x || slot.targetScale;
-      const nextScale = curScale + (slot.targetScale - curScale) * Math.min(1, dt * 10);
-      slot.spine.scale.set(nextScale);
+      if (!this.portraitFrame) {
+        slot.spine.x += (slot.targetX - slot.spine.x) * easePose;
+        slot.spine.y += (slot.targetY - slot.spine.y) * easePose;
+        const curScale = slot.spine.scale.x || slot.targetScale;
+        slot.spine.scale.set(curScale + (slot.targetScale - curScale) * easePose);
+      }
 
       if (slot.hasTalkAnims) {
         if (slot.isSpeaking && isVoiceOn && voiceAmp > 0.09) {

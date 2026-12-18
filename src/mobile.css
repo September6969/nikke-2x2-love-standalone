@@ -4,7 +4,8 @@
 }
 
 .flow-hint__touch,
-.vn-hide-compact {
+.vn-hide-compact,
+.vn-actor-safe-frame {
   display: none;
 }
 
@@ -241,6 +242,8 @@
 
   /* VN: reserve rows for the toolbar and the dialogue so neither can cover choices. */
   .vn-screen {
+    --vn-dialogue-min-height: 88px;
+    --vn-text-scroll-height: 25dvh;
     display: grid;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   }
@@ -305,7 +308,7 @@
   }
 
   .vn-dialogue-box {
-    min-height: 88px;
+    min-height: var(--vn-dialogue-min-height);
     padding: 18px 14px 24px;
   }
 
@@ -320,7 +323,7 @@
   .vn-text {
     font-size: 16px;
     line-height: 1.6;
-    max-height: 25dvh;
+    max-height: var(--vn-text-scroll-height);
     overflow-y: auto;
     overflow-wrap: anywhere;
     overscroll-behavior-y: contain;
@@ -505,6 +508,22 @@
   .cg-viewer {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+  }
+}
+
+@media (orientation: portrait) and (max-width: 760px),
+  (orientation: portrait) and (max-width: 1024px) and (pointer: coarse) {
+  /* Not a layout row. Measure the fixed footing and the worst-case dialogue
+     with the same guides even as current text wraps or its UI is hidden. */
+  .vn-actor-safe-frame {
+    display: block;
+    position: absolute;
+    inset: 0 calc(var(--compact-right) + 4px)
+      calc(var(--compact-bottom) + var(--vn-dialogue-min-height)) calc(var(--compact-left) + 4px);
+    /* 18 + 24px dialogue padding, 2px border; 17px name badge + 7px gap. */
+    padding-bottom: calc(max(0px, var(--vn-text-scroll-height) + 44px - var(--vn-dialogue-min-height)) + 24px);
+    visibility: hidden;
+    pointer-events: none;
   }
 }
 
