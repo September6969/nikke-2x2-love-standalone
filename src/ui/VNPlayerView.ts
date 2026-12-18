@@ -815,7 +815,8 @@ export class VNPlayerView {
 
     this.overlayLayerEl.querySelector('#modal-close-btn')?.addEventListener('click', () => this.closeOverlay());
     this.overlayLayerEl.querySelectorAll<HTMLButtonElement>('.save-write-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
         if (!this.scene) return;
         const id = Number(btn.dataset.id);
         const cur = this.scene.lines[this.lineIndex];
