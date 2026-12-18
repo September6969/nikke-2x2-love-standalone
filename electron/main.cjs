@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, protocol, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { createProgressFileStore } = require('./progressFile.cjs');
 
 // 注册特权协议 asset:// 用于安全高效加载本地离线媒体资源与编译后的数据
 protocol.registerSchemesAsPrivileged([
@@ -31,12 +32,6 @@ function resolveContentDir(subDir) {
 
 const ASSETS_DIR = resolveContentDir('assets');
 const COMPILED_DIR = resolveContentDir('compiled');
-
-function getSaveDir() {
-  const dir = path.join(app.getPath('userData'), 'saves');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
 
 function resolveSafeAssetPath(urlString) {
   const u = new URL(urlString);
@@ -100,33 +95,10 @@ app.whenReady().then(() => {
   });
 
   // 存档读/写 IPC
-  ipcMain.handle('save:readAll', () => {
-    const saveFile = path.join(getSaveDir(), 'progress.json');
-    if (!fs.existsSync(saveFile)) {
-      return null;
-    }
-    try {
-      return JSON.parse(fs.readFileSync(saveFile, 'utf-8'));
-    } catch {
-      return null;
-    }
-  });
-
-  ipcMain.handle('save:writeAll', (_event, payload) => {
-    const saveFile = path.join(getSaveDir(), 'progress.json');
-    const tmp = saveFile + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf-8');
-    fs.renameSync(tmp, saveFile);
-    return true;
-  });
-
-  ipcMain.handle('save:resetAll', () => {
-    const saveFile = path.join(getSaveDir(), 'progress.json');
-    if (fs.existsSync(saveFile)) {
-      fs.unlinkSync(saveFile);
-    }
-    return true;
-  });
+  const progressFile = createProgressFileStore(() => app.getPath('userData'));
+  ipcMain.handle('save:readAll', () => progressFile.read());
+  ipcMain.handle('save:writeAll', (_event, payload) => progressFile.write(payload));
+  ipcMain.handle('save:resetAll', () => progressFile.remove());
 
   ipcMain.handle('window:toggleFullscreen', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
