@@ -37,6 +37,24 @@ npm start
 npm run package:win
 ```
 
+## 手机浏览器版（本地 HTTP）
+
+`npm run build:web` 只生成前端代码，不会复制原作媒体、编译数据或存档。用您有权使用的数据和媒体在本地运行时，静态目录结构如下：
+
+```text
+out/
+├─ index.html
+├─ assets/           # Vite 生成的 JS / CSS，保留原样
+├─ compiled/         # manifest.json、scenes/ 及其他编译数据
+└─ media/            # 仅放有权使用的媒体；相对路径、文件名须和 manifest 一致
+```
+
+从 `out/` 启一个本地 HTTP 静态服务器，例如 `python -m http.server --bind 127.0.0.1 8080 --directory out`，用浏览器打开 `http://127.0.0.1:8080/`。可放在子目录，入口用以 `/` 结尾的地址或 `index.html`。直接双击 HTML 不是网页模式。浏览器的进度仍保存在当前浏览器的本地存储，不读写 Electron 的存档，也不与其他浏览器同步。不要把无权公开的剧情数据或媒体部署到公开站点。
+
+手机首页可上下滑；流程图单指平移、双指或 ＋/－ 缩放，轻触节点进入剧情；对话太长和选项太多时可在相应区域竖滑。桌面 Electron 仍使用原离线路径、存档和快捷键。
+
+只用合成数据和生成的测试图做 Chromium 回归（不读真实存档或媒体）：构建后安装 Python Playwright 和 Chromium，再运行 `python tools/verify_mobile_web.py --bundle out`。已经安装独立 Chromium 时，可附 `--chromium /path/to/chromium`。
+
 ## 仓库结构
 
 - `electron/`：Electron 主进程与预加载脚本（特权 `asset://` 协议、`.wav` → `.ogg` 智能回退与本地 JSON 存档 IPC）

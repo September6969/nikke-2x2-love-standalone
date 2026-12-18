@@ -1,5 +1,7 @@
 import './styles.css';
-import { AudioController, dataUrl } from './core/audio';
+import './mobile.css';
+import { AudioController } from './core/audio';
+import { dataUrl } from './core/content';
 import { ProgressStore } from './core/store';
 import type { GameManifest } from './types';
 import { FlowMapView } from './ui/FlowMapView';
@@ -77,9 +79,10 @@ async function bootstrap(): Promise<void> {
     root.innerHTML = `
       <div class="boot-error">
         <h2>启动失败</h2>
-        <pre>${String(err)}</pre>
+        <pre></pre>
       </div>
     `;
+    root.querySelector("pre")!.textContent = String(err);
   }
 }
 

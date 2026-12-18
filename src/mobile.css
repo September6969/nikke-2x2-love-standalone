@@ -1,0 +1,554 @@
+/* Pointer gestures own only the map; keep normal page scrolling and zoom elsewhere. */
+.flow-viewport {
+  touch-action: none;
+}
+
+.flow-hint__touch,
+.vn-hide-compact {
+  display: none;
+}
+
+@media (max-width: 760px), (max-width: 1024px) and (pointer: coarse) {
+  :root {
+    --compact-top: max(10px, env(safe-area-inset-top));
+    --compact-right: max(12px, env(safe-area-inset-right));
+    --compact-bottom: max(10px, env(safe-area-inset-bottom));
+    --compact-left: max(12px, env(safe-area-inset-left));
+  }
+
+  #app {
+    height: 100dvh;
+  }
+
+  .boot-screen,
+  .boot-error {
+    padding: var(--compact-top) var(--compact-right) var(--compact-bottom) var(--compact-left);
+    text-align: center;
+  }
+
+  .boot-error pre {
+    max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
+
+  .btn-ghost,
+  .btn-outline,
+  .btn-accent,
+  .btn-danger,
+  .flow-tab,
+  .vn-ctrl-btn,
+  .log-voice-btn,
+  .supp-nav-btn,
+  .jukebox-track,
+  .cg-voice-btn,
+  .blabla-mode-btn,
+  .blabla-send-btn {
+    min-height: 44px;
+  }
+
+  /* Hub: allow natural vertical scroll instead of clipping the last launcher rows. */
+  .hub-screen {
+    justify-content: flex-start;
+    gap: 14px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: var(--compact-top) var(--compact-right) var(--compact-bottom) var(--compact-left);
+  }
+
+  .hub-header,
+  .hub-main,
+  .hub-dock {
+    flex-shrink: 0;
+    padding: 0;
+    min-width: 0;
+  }
+
+  .hub-screen.is-entering .hub-header,
+  .hub-screen.is-entering .hub-status-card,
+  .hub-screen.is-entering .hub-cta-row,
+  .hub-screen.is-entering .dock-btn,
+  .vn-dialogue-wrap {
+    animation: none;
+  }
+
+  .hub-header {
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .hub-brand__tag {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .hub-brand__bar {
+    flex-shrink: 0;
+    width: 16px;
+  }
+
+  .hub-brand__title {
+    font-size: clamp(34px, 9vw, 48px);
+  }
+
+  .hub-header__actions,
+  .hub-stats {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .hub-main {
+    width: 100%;
+    max-width: none;
+    margin: auto 0 0;
+    gap: 9px;
+  }
+
+  .hub-status-card {
+    padding: 12px 14px;
+  }
+
+  .hub-status-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .hub-cta-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 7px;
+  }
+
+  .btn-hero,
+  .btn-secondary-hero {
+    min-height: 52px;
+    min-width: 0;
+    padding: 10px 12px;
+    text-align: left;
+  }
+
+  .btn-hero__main {
+    font-size: 15px;
+    white-space: normal;
+  }
+
+  .btn-secondary-hero small {
+    overflow-wrap: anywhere;
+  }
+
+  .hub-dock {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .dock-btn {
+    width: 100%;
+    min-height: 52px;
+    padding: 8px 10px 8px 12px;
+    text-align: left;
+  }
+
+  .dock-btn__idx {
+    display: none;
+  }
+
+  .dock-btn__title {
+    font-size: 13px;
+  }
+
+  /* Flow: wrap the controls; keep a dedicated region for the pannable map. */
+  .flow-screen {
+    --flow-compact: 1;
+  }
+
+  .flow-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    font-size: 13px;
+    padding: var(--compact-top) var(--compact-right) 7px var(--compact-left);
+  }
+
+  .flow-topbar__left,
+  .flow-topbar__right {
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .flow-topbar__title {
+    font-size: 13px;
+  }
+
+  #flow-back-btn {
+    flex-shrink: 0;
+    padding-inline: 8px;
+  }
+
+  .flow-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .flow-tab {
+    padding: 4px 6px;
+    white-space: normal;
+    font-size: 12px;
+  }
+
+  .flow-topbar__right {
+    flex-wrap: wrap;
+  }
+
+  .flow-topbar__right button {
+    padding-inline: 8px;
+  }
+
+  .flow-zoom-group .btn-outline {
+    min-width: 44px;
+  }
+
+  .flow-zoom-pct {
+    min-width: 32px;
+  }
+
+  .flow-viewport {
+    min-height: 0;
+    margin-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    margin-bottom: env(safe-area-inset-bottom);
+  }
+
+  .flow-hint {
+    left: var(--compact-left);
+    right: var(--compact-right);
+    bottom: var(--compact-bottom);
+    width: fit-content;
+    max-width: calc(100% - var(--compact-left) - var(--compact-right));
+    padding: 6px 11px;
+  }
+
+  .flow-hint__pointer {
+    display: none;
+  }
+
+  .flow-hint__touch {
+    display: inline;
+  }
+
+  /* VN: reserve rows for the toolbar and the dialogue so neither can cover choices. */
+  .vn-screen {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+
+  .vn-topbar {
+    position: relative;
+    grid-row: 1;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: var(--compact-top) var(--compact-right) 7px var(--compact-left);
+  }
+
+  .vn-topbar__left {
+    min-width: 0;
+  }
+
+  #vn-exit-btn {
+    flex-shrink: 0;
+    padding-inline: 8px;
+  }
+
+  .vn-scene-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vn-topbar__controls {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .vn-ctrl-btn {
+    padding: 4px 2px;
+    font-size: 12px;
+    line-height: 1.2;
+    letter-spacing: 0;
+  }
+
+  .vn-hide-full {
+    display: none;
+  }
+
+  .vn-hide-compact {
+    display: inline;
+  }
+
+  .vn-screen.is-ui-hidden .vn-topbar,
+  .vn-screen.is-ui-hidden .vn-dialogue-wrap {
+    pointer-events: none;
+  }
+
+  .vn-dialogue-wrap {
+    position: relative;
+    grid-row: 3;
+    bottom: auto;
+    padding: 14px var(--compact-right) var(--compact-bottom) var(--compact-left);
+  }
+
+  .vn-dialogue-box {
+    min-height: 88px;
+    padding: 18px 14px 24px;
+  }
+
+  .vn-speaker-badge {
+    left: 12px;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .vn-text {
+    font-size: 16px;
+    line-height: 1.6;
+    max-height: 25dvh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    overscroll-behavior-y: contain;
+  }
+
+  .vn-next-caret {
+    right: 12px;
+    bottom: 7px;
+    font-size: 11px;
+  }
+
+  .vn-next-caret::before {
+    content: '轻触继续 ';
+  }
+
+  .vn-menu-layer {
+    position: relative;
+    grid-row: 2;
+    align-items: center;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding: 6px var(--compact-right) 7px var(--compact-left);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .vn-choice-list {
+    width: min(660px, 100%);
+    flex-shrink: 0;
+    gap: 8px;
+    margin-block: auto;
+  }
+
+  .vn-choice-list > * {
+    animation: none;
+  }
+
+  .vn-choice-btn {
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr) 7px;
+    gap: 4px 8px;
+    min-height: 48px;
+    padding: 10px 16px;
+  }
+
+  .vn-choice-btn__text,
+  .vn-choice-btn__tags {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .vn-choice-btn__text {
+    grid-row: 1;
+    font-size: 15px;
+  }
+
+  .vn-choice-btn__tags {
+    grid-row: 2;
+    justify-content: center;
+  }
+
+  .vn-choice-diamond {
+    grid-row: 1 / span 2;
+  }
+
+  .vn-choice-diamond.is-right {
+    grid-column: 3;
+  }
+
+  /* Keep dialogs within the usable viewport; long content scrolls rather than hiding actions. */
+  .modal-backdrop,
+  .vn-overlay-layer,
+  .nikke-dialog-layer {
+    padding: var(--compact-top) var(--compact-right) var(--compact-bottom) var(--compact-left);
+  }
+
+  .modal-card {
+    width: min(100%, 720px);
+    max-height: 100%;
+    min-width: 0;
+    padding: 14px;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .wide-modal {
+    height: min(740px, 100%);
+  }
+
+  .modal-header {
+    flex-shrink: 0;
+    gap: 6px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+
+  .modal-header h3 {
+    min-width: 0;
+    font-size: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  #modal-close-btn,
+  #nikke-dialog-x {
+    flex: 0 0 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .modal-tabs,
+  .finish-actions,
+  .settings-danger,
+  .nikke-dialog-actions,
+  .save-slot,
+  .save-slot__btns,
+  .cg-switcher,
+  .blabla-topbar {
+    flex-wrap: wrap;
+  }
+
+  .log-list,
+  .save-list,
+  .items-grid,
+  .album-grid,
+  .tutorial-list,
+  .supp-content,
+  .cg-voices-list,
+  .nikke-dialog-body {
+    min-height: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .nikke-dialog-body {
+    overflow-y: auto;
+  }
+
+  .items-grid,
+  .album-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(112px, 100%), 1fr));
+    gap: 8px;
+  }
+
+  .setting-row > input,
+  .setting-row > select {
+    min-width: 0;
+    max-width: 64%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .jukebox-track {
+    flex-wrap: wrap;
+  }
+
+  .cutscene-skip {
+    top: var(--compact-top);
+    right: var(--compact-right);
+  }
+}
+
+@media (max-width: 600px) {
+  .settings-jukebox-layout,
+  .supp-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-jukebox-layout {
+    display: block;
+    flex: 1 1 auto;
+    overflow-y: auto;
+  }
+
+  .jukebox-panel {
+    margin-top: 12px;
+  }
+
+  .supp-layout {
+    grid-template-rows: minmax(80px, 30%) minmax(0, 1fr);
+  }
+
+  .cg-viewer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+  }
+}
+
+@media (orientation: landscape) and (max-width: 760px),
+  (orientation: landscape) and (max-width: 1024px) and (pointer: coarse) {
+  .hub-header {
+    flex-direction: row;
+  }
+
+  .hub-dock {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .flow-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .flow-topbar__right {
+    grid-column: 1 / -1;
+  }
+
+  .vn-topbar {
+    display: grid;
+    grid-template-columns: minmax(110px, 1fr) minmax(280px, auto);
+    align-items: center;
+  }
+
+  .vn-text {
+    max-height: 20dvh;
+  }
+
+  .vn-dialogue-box.is-choice-context {
+    min-height: 0;
+    padding-block: 12px 9px;
+  }
+
+  .is-choice-context .vn-text {
+    max-height: 48px;
+    font-size: 14px;
+  }
+
+  .vn-choice-btn {
+    min-height: 46px;
+    padding-block: 7px;
+  }
+}

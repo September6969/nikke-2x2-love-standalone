@@ -3,6 +3,19 @@ import { ProgressStore } from '../core/store';
 import type { FlowNode, GameManifest } from '../types';
 import { showNoticeDialog } from './Modals';
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+function measurePinch(points: Map<number, Point>) {
+  const [a, b] = points.values();
+  return {
+    center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    distance: Math.hypot(a.x - b.x, a.y - b.y),
+  };
+}
+
 type TabMode = 'part1' | 'part2' | 'all';
 
 interface PositionedNode {
@@ -28,9 +41,9 @@ export class FlowMapView {
   private panX = 48;
   private panY = 48;
   private needsCenterY = true;
-  private isDragging = false;
   private dragMoved = false;
-  private dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
+  private viewportEvents: AbortController | null = null;
+  private viewportResize: ResizeObserver | null = null;
 
   private canvasEl: HTMLElement | null = null;
   private viewportEl: HTMLElement | null = null;
@@ -101,6 +114,9 @@ export class FlowMapView {
   }
 
   public render(): void {
+    this.viewportEvents?.abort();
+    this.viewportResize?.disconnect();
+    this.dragMoved = false;
     const lang = this.store.state.settings.language;
     const nodes = this.getFilteredNodes();
     const positioned = this.computeLayout(nodes);
@@ -108,12 +124,6 @@ export class FlowMapView {
 
     const maxX = Math.max(1200, ...positioned.map((p) => p.x + 340));
     const maxY = Math.max(760, ...positioned.map((p) => p.y + 220));
-    if (this.needsCenterY && positioned.length > 0) {
-      this.needsCenterY = false;
-      const firstY = positioned[0].y + 56;
-      const viewH = Math.max(500, window.innerHeight - 64);
-      this.panY = Math.round(viewH / 2 - firstY * this.scale);
-    }
 
     // 构建可见连线
     const nodeKeys = new Set(nodes.map((n) => n.groupKey));
@@ -241,13 +251,17 @@ export class FlowMapView {
             <svg class="flow-svg" width="${maxX}" height="${maxY}">${svgLines}</svg>
             ${cardsHtml}
           </div>
-          <div class="flow-hint">左键拖拽画布 · 滚轮/右上角缩放 · 点击节点开始剧情</div>
+          <div class="flow-hint">
+            <span class="flow-hint__pointer">左键拖拽画布 · 滚轮/右上角缩放 · 点击节点开始剧情</span>
+            <span class="flow-hint__touch">单指拖动 · 双指或 ＋/－ 缩放 · 轻触节点开始</span>
+          </div>
         </div>
       </div>
     `;
 
     this.viewportEl = this.container.querySelector('#flow-viewport');
     this.canvasEl = this.container.querySelector('#flow-canvas');
+    if (this.viewportEl) this.trackViewportSize(this.viewportEl, positioned[0]);
     this.bindEvents();
   }
 
@@ -287,13 +301,7 @@ export class FlowMapView {
     const zoomAtCenter = (factor: number) => {
       const vp = this.viewportEl;
       if (!vp) return;
-      const nextScale = Math.max(0.32, Math.min(1.6, this.scale * factor));
-      const mx = vp.clientWidth / 2;
-      const my = vp.clientHeight / 2;
-      this.panX = mx - ((mx - this.panX) / this.scale) * nextScale;
-      this.panY = my - ((my - this.panY) / this.scale) * nextScale;
-      this.scale = nextScale;
-      this.updateTransform();
+      this.zoomAt(this.scale * factor, { x: vp.clientWidth / 2, y: vp.clientHeight / 2 });
     };
     this.container.querySelector('#flow-zoom-in')?.addEventListener('click', () => zoomAtCenter(1.16));
     this.container.querySelector('#flow-zoom-out')?.addEventListener('click', () => zoomAtCenter(0.86));
@@ -312,32 +320,7 @@ export class FlowMapView {
     const vp = this.viewportEl;
     if (!vp) return;
 
-    vp.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      this.isDragging = true;
-      this.dragMoved = false;
-      this.dragStart = { x: e.clientX, y: e.clientY, panX: this.panX, panY: this.panY };
-    });
-
-    window.addEventListener('mousemove', this.handleMouseMove);
-    window.addEventListener('mouseup', this.handleMouseUp);
-
-    vp.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.1 : 0.9;
-        const nextScale = Math.max(0.32, Math.min(1.6, this.scale * factor));
-        const rect = vp.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        this.panX = mx - ((mx - this.panX) / this.scale) * nextScale;
-        this.panY = my - ((my - this.panY) / this.scale) * nextScale;
-        this.scale = nextScale;
-        this.updateTransform();
-      },
-      { passive: false },
-    );
+    this.bindViewportGestures(vp);
 
     this.container.querySelectorAll<HTMLElement>('.flow-card').forEach((card) => {
       card.addEventListener('click', () => {
@@ -361,24 +344,120 @@ export class FlowMapView {
     });
   }
 
-  private handleMouseMove = (e: MouseEvent): void => {
-    if (!this.isDragging) return;
-    const dx = e.clientX - this.dragStart.x;
-    const dy = e.clientY - this.dragStart.y;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-      this.dragMoved = true;
-    }
-    this.panX = this.dragStart.panX + dx;
-    this.panY = this.dragStart.panY + dy;
-    this.updateTransform();
-  };
+  private bindViewportGestures(vp: HTMLElement): void {
+    const events = new AbortController();
+    this.viewportEvents = events;
+    const opts = { signal: events.signal };
+    const points = new Map<number, Point>();
+    let drag: { point: Point; panX: number; panY: number } | null = null;
+    const startDrag = (point: Point) => ({ point, panX: this.panX, panY: this.panY });
+    const position = (e: PointerEvent): Point => {
+      const rect = vp.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
 
-  private handleMouseUp = (): void => {
-    this.isDragging = false;
-  };
+    vp.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || points.size >= 2 || (e.pointerType === 'mouse' && points.size > 0)) return;
+      const point = position(e);
+      if (points.size === 0) {
+        drag = startDrag(point);
+        this.dragMoved = false;
+      } else {
+        // Any two-finger action is a map gesture, never an activation of a card.
+        this.dragMoved = true;
+      }
+      points.set(e.pointerId, point);
+      // Capture on the original target so a tap still reaches its card. Capturing
+      // on the map itself would divert the synthesized click from that card.
+      if (e.target instanceof Element) e.target.setPointerCapture(e.pointerId);
+    }, opts);
+
+    vp.addEventListener('pointermove', (e) => {
+      if (!points.has(e.pointerId)) return;
+      const point = position(e);
+      if (points.size === 2) {
+        const before = measurePinch(points);
+        points.set(e.pointerId, point);
+        const after = measurePinch(points);
+        this.zoomAt(this.scale * (after.distance / Math.max(1, before.distance)), before.center, after.center);
+      } else if (drag) {
+        points.set(e.pointerId, point);
+        const dx = point.x - drag.point.x;
+        const dy = point.y - drag.point.y;
+        const threshold = e.pointerType === 'mouse' ? 4 : 7;
+        if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) this.dragMoved = true;
+        if (this.dragMoved || e.pointerType === 'mouse') {
+          this.panX = drag.panX + dx;
+          this.panY = drag.panY + dy;
+          this.updateTransform();
+        }
+      }
+    }, opts);
+
+    const endPointer = (e: PointerEvent) => {
+      if (!points.delete(e.pointerId)) return;
+      const remaining = points.values().next().value;
+      drag = remaining ? startDrag(remaining) : null;
+    };
+    vp.addEventListener('pointerup', endPointer, opts);
+    vp.addEventListener('pointercancel', endPointer, opts);
+    vp.addEventListener('lostpointercapture', endPointer, opts);
+    vp.addEventListener('dragstart', (e) => e.preventDefault(), opts);
+    vp.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = vp.getBoundingClientRect();
+      this.zoomAt(this.scale * (e.deltaY < 0 ? 1.1 : 0.9), { x: e.clientX - rect.left, y: e.clientY - rect.top });
+    }, { ...opts, passive: false });
+  }
+
+  private zoomAt(scale: number, from: Point, to = from): void {
+    const nextScale = Math.max(0.32, Math.min(1.6, scale));
+    this.panX = to.x - ((from.x - this.panX) / this.scale) * nextScale;
+    this.panY = to.y - ((from.y - this.panY) / this.scale) * nextScale;
+    this.scale = nextScale;
+    this.updateTransform();
+  }
+
+  private trackViewportSize(vp: HTMLElement, first?: PositionedNode): void {
+    let width = vp.clientWidth;
+    let height = vp.clientHeight;
+    let compact = getComputedStyle(vp).getPropertyValue('--flow-compact').trim() === '1';
+
+    const center = (node: PositionedNode) => {
+      const viewH = compact ? height : Math.max(500, window.innerHeight - 64);
+      this.panY = Math.round(viewH / 2 - (node.y + 56) * this.scale);
+      if (compact) this.panX = Math.min(48, Math.round(width / 2 - (node.x + 118) * this.scale));
+      this.updateTransform();
+    };
+
+    if (this.needsCenterY && first) {
+      this.needsCenterY = false;
+      center(first);
+    }
+
+    this.viewportResize = new ResizeObserver(() => {
+      const wasCompact = compact;
+      const dx = vp.clientWidth - width;
+      const dy = vp.clientHeight - height;
+      width = vp.clientWidth;
+      height = vp.clientHeight;
+      compact = getComputedStyle(vp).getPropertyValue('--flow-compact').trim() === '1';
+      if (compact && !wasCompact && first) {
+        center(first);
+      } else if (compact && (dx || dy)) {
+        // Keep the current world point near the center across rotation or browser chrome changes.
+        this.panX += dx / 2;
+        this.panY += dy / 2;
+        this.updateTransform();
+      }
+    });
+    this.viewportResize.observe(vp);
+  }
 
   public destroy(): void {
-    window.removeEventListener('mousemove', this.handleMouseMove);
-    window.removeEventListener('mouseup', this.handleMouseUp);
+    this.viewportEvents?.abort();
+    this.viewportResize?.disconnect();
+    this.viewportEvents = null;
+    this.viewportResize = null;
   }
 }

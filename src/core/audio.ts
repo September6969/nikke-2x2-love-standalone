@@ -1,14 +1,7 @@
 import type { GameManifest, PlayerSettings } from '../types';
+import { assetUrl } from './content';
 
-export function assetUrl(relPath: string): string {
-  const clean = relPath.replace(/^\/+/, '');
-  return `asset://media/${clean}`;
-}
-
-export function dataUrl(relPath: string): string {
-  const clean = relPath.replace(/^\/+/, '');
-  return `asset://data/${clean}`;
-}
+export { assetUrl, dataUrl } from './content';
 
 /**
  * 多通道音频管理器：
