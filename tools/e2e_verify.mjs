@@ -2,20 +2,17 @@ import { _electron as electron } from 'playwright';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import profile from './electron_test_profile.cjs';
+
+const { withElectronTestProfile } = profile;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..');
 const shotDir = path.join(repoRoot, 'workspace', '2x2-love-e2e-shots');
-fs.mkdirSync(shotDir, { recursive: true });
 
-async function main() {
-  const electronExe = path.join(projectRoot, 'node_modules', 'electron', 'dist', 'electron.exe');
-  const app = await electron.launch({
-    executablePath: electronExe,
-    args: [projectRoot],
-  });
-
+async function runTests(app) {
+  fs.mkdirSync(shotDir, { recursive: true });
   const errors = [];
   const win = await app.firstWindow();
 
@@ -121,19 +118,17 @@ async function main() {
     await win.waitForTimeout(200);
   }
 
-  // 清理测试存档，恢复干净初始状态
-  await win.evaluate(() => window.nikkeHost?.resetSave());
-
-  await app.close();
-
   console.log('Errors count:', errors.length);
   if (errors.length > 0) {
     console.error(errors.join('\n'));
-    process.exit(1);
+    throw new Error('Electron E2E reported runtime errors');
   }
 }
 
-main().catch((err) => {
+withElectronTestProfile(electron, {
+  projectRoot,
+  executablePath: path.join(projectRoot, 'node_modules', 'electron', 'dist', 'electron.exe'),
+}, runTests).catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });
