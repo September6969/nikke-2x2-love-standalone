@@ -1,6 +1,7 @@
 import './styles.css';
 import { AudioController, dataUrl } from './core/audio';
 import { ProgressStore } from './core/store';
+import { resolveProgressPersistence } from './platform/progressPersistence';
 import type { GameManifest } from './types';
 import { FlowMapView } from './ui/FlowMapView';
 import { HubView } from './ui/HubView';
@@ -18,7 +19,7 @@ async function bootstrap(): Promise<void> {
       throw new Error(`无法加载 manifest.json (${resp.status})，请先运行 tools/compile_data.py`);
     }
     const manifest = (await resp.json()) as GameManifest;
-    const store = new ProgressStore(manifest);
+    const store = new ProgressStore(manifest, resolveProgressPersistence);
     await store.load();
 
     const audio = new AudioController(manifest, store.state.settings);

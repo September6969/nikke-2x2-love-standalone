@@ -10,8 +10,6 @@ export function formatDisplayText(raw: string | null | undefined, nickname?: str
   return (raw || '').replace(NICKNAME_PLACEHOLDER_RE, nick);
 }
 
-const STORAGE_FALLBACK_KEY = 'nikke_2x2_love_progress_v1';
-
 const DEFAULT_PROGRESS: PlayerProgress = {
   unlockedNodes: ['event_twoxtwolove_1ch_prologue'],
   completedNodes: [],
@@ -33,24 +31,30 @@ const DEFAULT_PROGRESS: PlayerProgress = {
   },
 };
 
-declare global {
-  interface Window {
-    nikkeHost?: {
-      readSave: () => Promise<PlayerProgress | null>;
-      writeSave: (data: PlayerProgress) => Promise<boolean>;
-      resetSave: () => Promise<boolean>;
-      toggleFullscreen: () => Promise<boolean>;
+// Keep synchronous storage synchronous: reset removes and rewrites the browser save in the same turn.
+export type ProgressPersistencePort =
+  | {
+      readonly timing: 'sync';
+      read(): PlayerProgress | null;
+      write(data: PlayerProgress): void;
+      remove(): void;
+    }
+  | {
+      readonly timing: 'async';
+      read(): Promise<PlayerProgress | null>;
+      write(data: PlayerProgress): Promise<boolean>;
+      remove(): Promise<boolean>;
     };
-  }
-}
 
 export class ProgressStore {
   public state: PlayerProgress = structuredClone(DEFAULT_PROGRESS);
   private manifest: GameManifest;
+  private readonly resolvePersistence: () => ProgressPersistencePort;
   private listeners: Set<() => void> = new Set();
 
-  constructor(manifest: GameManifest) {
+  constructor(manifest: GameManifest, resolvePersistence: () => ProgressPersistencePort) {
     this.manifest = manifest;
+    this.resolvePersistence = resolvePersistence;
   }
 
   public subscribe(fn: () => void): () => void {
@@ -63,17 +67,8 @@ export class ProgressStore {
   }
 
   public async load(): Promise<void> {
-    let loaded: PlayerProgress | null = null;
-    if (window.nikkeHost) {
-      loaded = await window.nikkeHost.readSave();
-    } else {
-      try {
-        const raw = localStorage.getItem(STORAGE_FALLBACK_KEY);
-        if (raw) loaded = JSON.parse(raw);
-      } catch {
-        loaded = null;
-      }
-    }
+    const persistence = this.resolvePersistence();
+    const loaded = persistence.timing === 'sync' ? persistence.read() : await persistence.read();
 
     if (loaded) {
       this.state = {
@@ -93,11 +88,9 @@ export class ProgressStore {
 
   public async save(): Promise<void> {
     this.notify();
-    if (window.nikkeHost) {
-      await window.nikkeHost.writeSave(this.state);
-    } else {
-      localStorage.setItem(STORAGE_FALLBACK_KEY, JSON.stringify(this.state));
-    }
+    const persistence = this.resolvePersistence();
+    if (persistence.timing === 'sync') persistence.write(this.state);
+    else await persistence.write(this.state);
   }
 
   public async reset(): Promise<void> {
@@ -106,11 +99,9 @@ export class ProgressStore {
       ...structuredClone(DEFAULT_PROGRESS),
       settings: keepSettings,
     };
-    if (window.nikkeHost) {
-      await window.nikkeHost.resetSave();
-    } else {
-      localStorage.removeItem(STORAGE_FALLBACK_KEY);
-    }
+    const persistence = this.resolvePersistence();
+    if (persistence.timing === 'sync') persistence.remove();
+    else await persistence.remove();
     await this.save();
   }
 
