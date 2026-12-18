@@ -1,5 +1,6 @@
 import { AudioController, assetUrl, dataUrl } from '../core/audio';
 import { ProgressStore, formatDisplayText } from '../core/store';
+import { StorySession, type PendingFlowEdge } from '../core/storySession';
 import { StageRenderer } from '../stage/StageRenderer';
 import type { CompiledScene, GameManifest, MenuOption, SceneLine } from '../types';
 import { showNoticeDialog } from './Modals';
@@ -24,17 +25,8 @@ export class VNPlayerView {
   private onExitToFlow: () => void;
   private onSwitchScene: (groupKey: string, initialLineIndex?: number) => void;
 
-  private scene: CompiledScene | null = null;
-  private lineIndex = 0;
+  private readonly story = new StorySession();
   private stage: StageRenderer | null = null;
-  private lineKeyToIndex = new Map<string, number>();
-
-  private pendingFlowEdges: Array<{
-    edgeId: number;
-    toGroup: string;
-    requires: number[];
-    unlocks: number[];
-  }> = [];
 
   private logs: LogEntry[] = [];
   private isAuto = false;
@@ -52,6 +44,10 @@ export class VNPlayerView {
   private dialogueBoxEl: HTMLElement | null = null;
   private menuLayerEl: HTMLElement | null = null;
   private overlayLayerEl: HTMLElement | null = null;
+
+  private get scene(): CompiledScene | null {
+    return this.story.scene;
+  }
 
   constructor(
     container: HTMLElement,
@@ -72,21 +68,18 @@ export class VNPlayerView {
   public async openScene(
     groupKey: string,
     initialLineIndex = 0,
-    pendingEdges: VNPlayerView['pendingFlowEdges'] = [],
+    pendingEdges: PendingFlowEdge[] = [],
   ): Promise<void> {
     this.clearTimers();
     this.audio.stopVoice();
-    this.pendingFlowEdges = [...pendingEdges];
+    this.story.restorePendingEdges(pendingEdges);
     this.logs = [];
 
     const resp = await fetch(dataUrl(`scenes/${groupKey}.json`));
     if (!resp.ok) {
       throw new Error(`无法加载场景文件: ${groupKey}`);
     }
-    this.scene = (await resp.json()) as CompiledScene;
-    this.lineKeyToIndex.clear();
-    this.scene.lines.forEach((ln, idx) => this.lineKeyToIndex.set(ln.lineKey, idx));
-    this.lineIndex = Math.max(0, Math.min(initialLineIndex, this.scene.lines.length - 1));
+    this.story.loadScene((await resp.json()) as CompiledScene, initialLineIndex);
 
     this.buildShell();
     await this.presentCurrentLine();
@@ -316,7 +309,7 @@ export class VNPlayerView {
 
   private refreshCurrentTextOnly(): void {
     if (!this.scene) return;
-    const line = this.scene.lines[this.lineIndex];
+    const line = this.story.currentLine;
     if (!line) return;
     const { speaker, text } = this.getLineSpeakerAndText(line);
     if (this.speakerEl) {
@@ -333,7 +326,7 @@ export class VNPlayerView {
     if (!this.scene) return;
     this.clearTimers();
 
-    const line = this.scene.lines[this.lineIndex];
+    const line = this.story.currentLine;
     if (!line) return;
 
     // 跳过纯过场占位空行（例如序章第 150 句 twoxtwolove）
@@ -472,7 +465,7 @@ export class VNPlayerView {
     if (!this.scene || !this.dialogueBoxEl) return;
     // 往前找最近一条非 Choice 台词作为选择时的背景对话上下文
     let ctxLine: SceneLine | null = null;
-    for (let i = this.lineIndex - 1; i >= 0; i--) {
+    for (let i = this.story.lineIndex - 1; i >= 0; i--) {
       const candidate = this.scene.lines[i];
       if (candidate && candidate.speechWindow !== 'Choice' && (candidate.zhCN || candidate.ja)) {
         ctxLine = candidate;
@@ -567,21 +560,13 @@ export class VNPlayerView {
         }
         this.audio.playUiSfx('nv_select', { gain: 0.72 });
 
-        if (opt.flowEdgeId && opt.toGroup) {
-          this.pendingFlowEdges.push({
-            edgeId: opt.flowEdgeId,
-            toGroup: opt.toGroup,
-            requires: opt.requires,
-            unlocks: opt.unlocks,
-          });
-        }
+        this.story.recordChoiceEdge(opt);
         if (opt.unlocks.length > 0) {
           this.store.grantItems(opt.unlocks);
         }
 
         if (this.menuLayerEl) this.menuLayerEl.hidden = true;
-        if (opt.jumpTarget && this.lineKeyToIndex.has(opt.jumpTarget)) {
-          this.lineIndex = this.lineKeyToIndex.get(opt.jumpTarget)!;
+        if (this.story.jumpTo(opt.jumpTarget)) {
           void this.presentCurrentLine();
         } else {
           void this.finishScene();
@@ -601,7 +586,7 @@ export class VNPlayerView {
       return;
     }
 
-    const cur = this.scene.lines[this.lineIndex];
+    const cur = this.story.currentLine;
     if (!cur) return;
 
     // 检查过场动画触发（例如序章第 149 句）
@@ -614,26 +599,9 @@ export class VNPlayerView {
   }
 
   private stepAfterLine(cur: SceneLine): void {
-    if (!this.scene) return;
-    if (cur.flowEdges && cur.flowEdges.length > 0) {
-      for (const fe of cur.flowEdges) {
-        this.pendingFlowEdges.push(fe);
-      }
-    }
-
-    if (cur.jumpTarget && this.lineKeyToIndex.has(cur.jumpTarget)) {
-      this.lineIndex = this.lineKeyToIndex.get(cur.jumpTarget)!;
-      void this.presentCurrentLine();
-      return;
-    }
-
-    if (cur.endBranch || this.lineIndex >= this.scene.lines.length - 1) {
-      void this.finishScene();
-      return;
-    }
-
-    this.lineIndex += 1;
-    void this.presentCurrentLine();
+    const next = this.story.stepAfter(cur);
+    if (next === 'present') void this.presentCurrentLine();
+    else if (next === 'finish') void this.finishScene();
   }
 
   private playCutsceneThenContinue(videoRelPath: string, onDone: () => void): void {
@@ -673,7 +641,7 @@ export class VNPlayerView {
     this.updateControlButtons();
     this.audio.stopVoice();
 
-    const result = await this.store.completeScene(this.scene.groupKey, this.pendingFlowEdges);
+    const result = await this.store.completeScene(this.scene.groupKey, this.story.pendingFlowEdges);
     const lang = this.store.state.settings.language;
 
     const gainedHtml =
@@ -695,11 +663,7 @@ export class VNPlayerView {
            </div>`
         : '';
 
-    const nextNodeKey =
-      this.pendingFlowEdges.find((e) => e.toGroup)?.toGroup ||
-      result.unlockedNodes[0] ||
-      this.manifest.nodes.find((n) => n.groupKey === this.scene?.groupKey)?.nextGroup ||
-      null;
+    const nextNodeKey = this.story.nextGroup(result.unlockedNodes, this.manifest.nodes);
     const nextNode = nextNodeKey ? this.manifest.nodes.find((n) => n.groupKey === nextNodeKey) : null;
 
     this.overlayLayerEl.innerHTML = `
@@ -729,8 +693,7 @@ export class VNPlayerView {
 
     this.overlayLayerEl.querySelector('#finish-replay-btn')?.addEventListener('click', () => {
       this.closeOverlay();
-      this.lineIndex = 0;
-      this.pendingFlowEdges = [];
+      this.story.restart();
       void this.presentCurrentLine();
     });
     this.overlayLayerEl.querySelector('#finish-flow-btn')?.addEventListener('click', () => {
@@ -818,14 +781,14 @@ export class VNPlayerView {
       btn.addEventListener('click', async () => {
         if (!this.scene) return;
         const id = Number(btn.dataset.id);
-        const cur = this.scene.lines[this.lineIndex];
+        const cur = this.story.currentLine;
         await this.store.saveSlot({
           id,
           groupKey: this.scene.groupKey,
           sceneTitle: this.scene.titleZh,
-          lineIndex: this.lineIndex,
+          lineIndex: this.story.lineIndex,
           linePreview: this.formatText(cur?.zhCN || cur?.ja || '').slice(0, 32),
-          pendingFlowEdges: this.pendingFlowEdges,
+          pendingFlowEdges: this.story.pendingFlowEdges,
         });
         this.openSaveModal();
       });
@@ -855,6 +818,6 @@ export class VNPlayerView {
       this.stage.destroy();
       this.stage = null;
     }
-    this.scene = null;
+    this.story.closeScene();
   }
 }
