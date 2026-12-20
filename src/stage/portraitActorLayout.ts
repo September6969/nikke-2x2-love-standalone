@@ -115,6 +115,55 @@ export function composePortraitPose(
   };
 }
 
+/**
+ * 有可靠脚底和脸部参考的双人镜头：用两张立绘共同决定景别，而不是先分开
+ * 缩小再对齐眼睛。后者会把配角的脚提到半空，尤其是在镜头偏向另一侧时。
+ */
+function groundedFacePair(
+  frame: PortraitActorFrame, left: PortraitPairSlot, right: PortraitPairSlot, camera: ActorPose,
+): [ActorPose, ActorPose] {
+  const slots = [left, right];
+  const width = frame.right - frame.left;
+  const gap = Math.min(8, width * 0.025);
+  const space = width - gap;
+  // 保留原镜头的轻度主次关系；手机上不把配角缩成墙上的小人。
+  const focus = clamp(camera.x / (frame.width * 0.12), -1, 1) * 0.08;
+  const weight = [1 + focus, 1 - focus];
+  const widths = slots.map(({ bounds: b }, i) => weight[i] * (b.leftOfPivot + b.rightOfPivot) / b.height);
+  const demand = widths[0] + widths[1];
+  const ceiling = (frame.feet - frame.top) * 0.94 / Math.max(...weight);
+  // 特别宽的衣摆可以略有重叠，优先保证两张脸在对白上方并各占一侧。
+  const headFloor = Math.max(...slots.map(({ bounds: b }, i) =>
+    (frame.feet - frame.faceBottom) / (weight[i] * Math.max(0.1, 0.92 - b.face!.fromTop / b.height))));
+  const height = Math.min(ceiling, Math.max(space / demand, headFloor));
+  const fromX = frame.width / 2 + camera.x, fromY = frame.height / 2 + camera.y;
+  const blend = Math.min(left.opacity, right.opacity) * clamp((right.pose.x - left.pose.x) / (width * 0.20), 0, 1);
+  let edge = frame.left;
+  const result = slots.map(({ bounds: b, pose }, i) => {
+    const column = space * widths[i] / demand;
+    const face = b.face!;
+    const scale = Math.min(height * weight[i] / b.height,
+      column / Math.max(1, face.left + face.right));
+    const anchor = edge + column * b.leftOfPivot / (b.leftOfPivot + b.rightOfPivot);
+    const x = clamp(anchor, edge + face.left * scale, edge + column - face.right * scale);
+    edge += column + gap;
+    const grounded = {
+      x: (x - fromX) / camera.scale,
+      y: (frame.feet - fromY) / camera.scale,
+      scale: scale / camera.scale,
+    };
+    if (blend >= 1) return grounded;
+    // 入场淡入和真正换位时让单人构图连续过渡，不随对白长度重排。
+    const single = composePortraitPose(frame, b, pose, camera);
+    return {
+      x: single.x + (grounded.x - single.x) * blend,
+      y: single.y + (grounded.y - single.y) * blend,
+      scale: single.scale + (grounded.scale - single.scale) * blend,
+    };
+  });
+  return [result[0], result[1]];
+}
+
 export function composePortraitPair(
   frame: PortraitActorFrame,
   a: PortraitPairSlot,
@@ -124,47 +173,34 @@ export function composePortraitPair(
   const width = frame.right - frame.left;
   const ordered = a.pose.x <= b.pose.x;
   const [left, right] = ordered ? [a, b] : [b, a];
+  if (left.bounds.face && right.bounds.face) {
+    const pair = groundedFacePair(frame, left, right, camera);
+    return ordered ? pair : [pair[1], pair[0]];
+  }
   const lx = projectAnchor(frame, left.bounds, left.pose, camera);
   const rx = projectAnchor(frame, right.bounds, right.pose, camera);
   const gap = rx - lx;
   // Fade the duet constraint in with a new actor. During an intentional
   // crossing, do not give the two sides a discontinuous forced gap.
   const mix = Math.min(a.opacity, b.opacity) * clamp(gap / (width * 0.20), 0, 1);
-  const hasEyeLine = !!(left.bounds.face && right.bounds.face);
-  const spacingZoom = hasEyeLine ? Math.min(1.10, camera.scale) : camera.scale;
-  const minimumGap = width * 0.38 * Math.max(1, spacingZoom);
+  const minimumGap = width * 0.38 * Math.max(1, camera.scale);
   const expand = Math.max(0, minimumGap - gap) * mix;
   // Keep the intended focal slot close to where the camera put it.
   const focus = clamp(camera.x / (frame.width * 0.12), -1, 1);
   const leftX = Math.max(frame.left + anchorMargin(width, left.bounds), lx - expand * (1 - focus) / 2);
   const rightX = Math.min(frame.right - anchorMargin(width, right.bounds), rx + expand * (1 + focus) / 2);
   const separated = rightX - leftX;
-  const eyeLine = frame.top + (frame.faceBottom - frame.top) * 0.30 - frame.height / 2;
-  const align = (slot: PortraitPairSlot): ActorPose => {
-    if (!hasEyeLine || !slot.bounds.face) return slot.pose;
-    // With two recognisable faces, avoid placing the shorter face behind
-    // the other actor's shoulders. Use the viewport, never the current text.
-    const y = eyeLine + (slot.bounds.height - slot.bounds.face.fromTop) * slot.pose.scale;
-    return { ...slot.pose, y: slot.pose.y + (y - slot.pose.y) * mix };
-  };
   const scaleLimit = (self: PortraitPairSlot, other: PortraitPairSlot, towards: 'left' | 'right'): number => {
-    const selfWidth = self.bounds.leftOfPivot + self.bounds.rightOfPivot;
     const otherWidth = (other.bounds.leftOfPivot + other.bounds.rightOfPivot) * other.pose.scale;
     const inside = towards === 'left' ? self.bounds.leftOfPivot : self.bounds.rightOfPivot;
-    // When eye alignment is usable, protect the upper silhouette rather
-    // than shrink an entire wide costume or a seated pose into a tiny slot.
-    // Without two reliable hints, conservatively use the full extent.
-    const headInside = hasEyeLine && self.bounds.face
-      ? Math.min(inside, Math.max(selfWidth * 0.36, self.bounds.face[towards] + selfWidth * 0.12)) : inside;
-    const guardedExtent = inside + (headInside - inside) * mix;
     const faceMargin = Math.min(separated * 0.29, Math.max(16, otherWidth * 0.18));
-    const fit = (separated - faceMargin - Math.min(8, separated * 0.14)) / guardedExtent;
+    const fit = (separated - faceMargin - Math.min(8, separated * 0.14)) / inside;
     const lens = self.pose.scale * camera.scale;
     return lens + Math.min(0, fit - lens) * mix;
   };
-  const leftPose = composePortraitPose(frame, left.bounds, align(left), camera,
-    leftX, scaleLimit(left, right, 'right'), hasEyeLine ? left.bounds.face?.fromTop : undefined);
-  const rightPose = composePortraitPose(frame, right.bounds, align(right), camera,
-    rightX, scaleLimit(right, left, 'left'), hasEyeLine ? right.bounds.face?.fromTop : undefined);
+  const leftPose = composePortraitPose(frame, left.bounds, left.pose, camera,
+    leftX, scaleLimit(left, right, 'right'));
+  const rightPose = composePortraitPose(frame, right.bounds, right.pose, camera,
+    rightX, scaleLimit(right, left, 'left'));
   return ordered ? [leftPose, rightPose] : [rightPose, leftPose];
 }
