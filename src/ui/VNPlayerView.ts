@@ -54,6 +54,7 @@ export class VNPlayerView {
   private menuLayerEl: HTMLElement | null = null;
   private overlayLayerEl: HTMLElement | null = null;
   private restoreVolumeFocus = false;
+  private volumeScrollTop = 0;
 
   constructor(
     container: HTMLElement,
@@ -767,6 +768,7 @@ export class VNPlayerView {
   private openVolumeModal(): void {
     const host = this.overlayLayerEl;
     if (!host || !host.hidden) return;
+    this.volumeScrollTop = this.container.scrollTop;
     host.innerHTML = `
       <div class="modal-card volume-modal" role="dialog" aria-modal="true" aria-labelledby="vn-volume-title">
         <div class="modal-header">
@@ -777,7 +779,7 @@ export class VNPlayerView {
       </div>`;
     mountVolumeControls(host.querySelector<HTMLElement>('.volume-controls')!, this.store, this.audio);
     host.hidden = false;
-    host.querySelector<HTMLInputElement>('#set-master')?.focus();
+    host.querySelector<HTMLInputElement>('#set-master')?.focus({ preventScroll: true });
     host.querySelector('.volume-modal')?.addEventListener('keydown', (event) => {
       if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
       const controls = host.querySelectorAll<HTMLElement>('button, input');
@@ -895,6 +897,8 @@ export class VNPlayerView {
       this.overlayLayerEl.innerHTML = '';
       if (wasVolume) {
         if (this.restoreVolumeFocus) this.container.querySelector<HTMLButtonElement>('#vn-volume-btn')?.focus({ preventScroll: true });
+        // 触屏聚焦滑杆时 Chromium 可能滚动 overflow:hidden 的游戏根节点。关窗后恢复原机位。
+        this.container.scrollTop = this.volumeScrollTop;
         if (this.isSkip) this.scheduleSkipTick();
         else if (this.isAuto && !this.isTyping && !this.audio.getIsVoicePlaying()) this.scheduleAutoAdvance();
       }

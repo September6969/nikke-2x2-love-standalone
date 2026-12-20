@@ -109,8 +109,13 @@ def audit(browser, url, mobile):
         assert [val(k) for k in ["master", "bgm", "sfx", "voice"]] == ["1", "0.4", "0.8", "0.6"]
         assert not page.locator("#set-muted").is_checked()
         activate(".jukebox-track")
-        page.wait_for_function("probe.find('music')?.currentTime > .1")
+        page.wait_for_function("probe.find('music')?.currentTime > .1 && probe.buffers.some(b => Math.abs(b.buffer.duration - .25) < .001)")
         adjust("master", .5, commit=False)
+        button_bus = page.evaluate("""() => {
+          const p=probe, button=p.buffers.find(b => Math.abs(b.buffer.duration-.25) < .001);
+          return p.edges.get(p.edges.get(button)).gain.value;
+        }""")
+        assert abs(button_bus - .4) < .00001
         assert "masterVolume" not in saved()["settings"], "dragging should not write every tick"
         assert abs(page.evaluate("probe.find('music').volume") - .2) < .00001
         page.locator("#set-master").dispatch_event("change")
@@ -129,6 +134,7 @@ def audit(browser, url, mobile):
         activate(f'.flow-card[data-group="{SCENE_KEY}"]')
         page.wait_for_function("['ambient','voice','effect'].every(name => probe.find(name)?.currentTime > .1)")
         page.wait_for_function("probe.level(probe.voices.get(probe.find('voice'))) > 0")
+        stage_offset = page.locator("#app").evaluate("el => el.scrollTop")
         activate("#vn-volume-btn")
         assert page.locator("#set-master").evaluate("e => e === document.activeElement")
         adjust("master", .25)
@@ -146,6 +152,7 @@ def audit(browser, url, mobile):
         before = page.locator("#vn-text").inner_text()
         activate("#modal-close-btn")
         assert page.locator("#vn-text").inner_text() == before, "close must not advance"
+        assert page.locator("#app").evaluate("el => el.scrollTop") == stage_offset
         page.keyboard.press("Space")
         page.wait_for_function("document.querySelector('#vn-text')?.textContent.startsWith('正在')")
         assert page.evaluate("probe.tick().length") == 0
