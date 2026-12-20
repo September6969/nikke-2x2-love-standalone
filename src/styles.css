@@ -1287,6 +1287,9 @@ button {
   white-space: pre-wrap;
 }
 
+.volume-modal { width: min(420px, 92vw); }
+#vn-volume-btn { flex-shrink: 0; }
+.volume-controls,
 .settings-panel {
   display: flex;
   flex-direction: column;

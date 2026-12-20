@@ -14,6 +14,7 @@
 ## 快捷键与操作说明
 
 - **剧情播放**：左键点击 / `Space` / `Enter` / `→` 推进；`Ctrl` / `SKIP` 快进；`A` / `AUTO` 自动播放；滚轮向上 / `L` 查看对话记录与重听语音；`S` 存/读档；鼠标右键 / `H` / `Esc` 隐藏 UI。
+- **音量**：在首页「设置与点唱机」或剧情顶部「音量」里拖动总音量、BGM、音效和语音滑杆，可边听边调。「全部静音」不会改动分轨比例，取消后恢复；设置随本地进度保存。旧存档沿用原先的各轨音量。
 - **Story Flow 流程图**：左键拖拽画布，滚轮或右上角按钮缩放；支持 Part 1 / Part 2（含隐藏章） / 117 节点全览。
 
 ## 从源码构建与开发
@@ -53,7 +54,7 @@ out/
 
 手机首页可上下滑；流程图单指平移、双指或 ＋/－ 缩放，轻触节点进入剧情；对话太长和选项太多时可在相应区域竖滑。桌面 Electron 仍使用原离线路径、存档和快捷键。
 
-只用合成数据和生成的测试图做 Chromium 回归（不读真实存档或媒体）：构建后安装 Python Playwright 和 Chromium，再运行 `python tools/verify_mobile_web.py --bundle out`。已经安装独立 Chromium 时，可附 `--chromium /path/to/chromium`。
+只用合成数据和生成的测试图做 Chromium 回归（不读真实存档或媒体）：构建后安装 Python Playwright 和 Chromium，再运行 `python tools/verify_mobile_web.py --bundle out`。音量回归另运行 `python tools/verify_volume_web.py --bundle out`，用合成 WAV 检查即时混音、静音与读回。已经安装独立 Chromium 时，可附 `--chromium /path/to/chromium`。
 
 ## 仓库结构
 

@@ -1,3 +1,4 @@
+import { mountVolumeControls } from './VolumeControls';
 import { AudioController, assetUrl, dataUrl } from '../core/audio';
 import { ProgressStore, formatDisplayText } from '../core/store';
 import { StageRenderer } from '../stage/StageRenderer';
@@ -52,6 +53,8 @@ export class VNPlayerView {
   private dialogueBoxEl: HTMLElement | null = null;
   private menuLayerEl: HTMLElement | null = null;
   private overlayLayerEl: HTMLElement | null = null;
+  private restoreVolumeFocus = false;
+  private volumeScrollTop = 0;
 
   constructor(
     container: HTMLElement,
@@ -106,6 +109,7 @@ export class VNPlayerView {
           <div class="vn-topbar__left">
             <button class="btn-ghost" id="vn-exit-btn">← 流程图</button>
             <span class="vn-scene-title" id="vn-scene-title">${title}</span>
+            <button class="btn-ghost" id="vn-volume-btn" aria-haspopup="dialog">音量</button>
           </div>
           <div class="vn-topbar__controls">
             <button class="vn-ctrl-btn" id="vn-lang-btn">${lang === 'zh-CN' ? '简中' : '日本語'}</button>
@@ -194,6 +198,11 @@ export class VNPlayerView {
       this.onExitToFlow();
     });
 
+    this.container.querySelector<HTMLButtonElement>('#vn-volume-btn')?.addEventListener('click', (event) => {
+      this.restoreVolumeFocus = event.detail === 0;
+      this.openVolumeModal();
+    });
+
     this.container.querySelector('#vn-lang-btn')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
       btn.blur();
@@ -269,6 +278,7 @@ export class VNPlayerView {
       if (e.key === 'Escape') this.closeOverlay();
       return;
     }
+    if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement)?.id === 'vn-volume-btn') return;
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
       e.preventDefault();
       // 清除按钮焦点避免空格键误触已点击按钮
@@ -600,7 +610,7 @@ export class VNPlayerView {
   }
 
   public advance(): void {
-    if (!this.scene) return;
+    if (!this.scene || this.overlayLayerEl?.querySelector('.volume-modal')) return;
     if (this.isTyping) {
       this.clearTimers();
       this.isTyping = false;
@@ -661,6 +671,8 @@ export class VNPlayerView {
         <button class="btn-outline cutscene-skip" id="cutscene-skip-btn">跳过过场动画 ⏭</button>
       </div>
     `;
+    const video = this.overlayLayerEl.querySelector<HTMLVideoElement>('#vn-cutscene-video')!;
+    this.audio.applyCutsceneVolume(video);
     this.overlayLayerEl.hidden = false;
 
     const finishCutscene = () => {
@@ -750,6 +762,34 @@ export class VNPlayerView {
       if (!nextNode) return;
       this.closeOverlay();
       this.onSwitchScene(nextNode.groupKey, 0);
+    });
+  }
+
+  private openVolumeModal(): void {
+    const host = this.overlayLayerEl;
+    if (!host || !host.hidden) return;
+    this.volumeScrollTop = this.container.scrollTop;
+    host.innerHTML = `
+      <div class="modal-card volume-modal" role="dialog" aria-modal="true" aria-labelledby="vn-volume-title">
+        <div class="modal-header">
+          <h3 id="vn-volume-title">音量设置</h3>
+          <button class="btn-ghost" id="modal-close-btn" aria-label="关闭音量设置">✕</button>
+        </div>
+        <div class="volume-controls"></div>
+      </div>`;
+    mountVolumeControls(host.querySelector<HTMLElement>('.volume-controls')!, this.store, this.audio);
+    host.hidden = false;
+    host.querySelector<HTMLInputElement>('#set-master')?.focus({ preventScroll: true });
+    host.querySelector('.volume-modal')?.addEventListener('keydown', (event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
+      const controls = host.querySelectorAll<HTMLElement>('button, input');
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+    host.querySelector('#modal-close-btn')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.closeOverlay();
     });
   }
 
@@ -852,8 +892,16 @@ export class VNPlayerView {
 
   private closeOverlay(): void {
     if (this.overlayLayerEl) {
+      const wasVolume = !!this.overlayLayerEl.querySelector('.volume-modal');
       this.overlayLayerEl.hidden = true;
       this.overlayLayerEl.innerHTML = '';
+      if (wasVolume) {
+        if (this.restoreVolumeFocus) this.container.querySelector<HTMLButtonElement>('#vn-volume-btn')?.focus({ preventScroll: true });
+        // 触屏聚焦滑杆时 Chromium 可能滚动 overflow:hidden 的游戏根节点。关窗后恢复原机位。
+        this.container.scrollTop = this.volumeScrollTop;
+        if (this.isSkip) this.scheduleSkipTick();
+        else if (this.isAuto && !this.isTyping && !this.audio.getIsVoicePlaying()) this.scheduleAutoAdvance();
+      }
     }
   }
 

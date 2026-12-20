@@ -23,8 +23,12 @@ export class AudioController {
   private voiceAudio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
   private voiceAnalyser: AnalyserNode | null = null;
+  private voiceGain: GainNode | null = null;
   private voiceDataArray: Uint8Array<ArrayBuffer> | null = null;
   private isVoicePlaying = false;
+
+  private readonly activeSfx = new Set<HTMLAudioElement>();
+  private uiSfxBus: GainNode | null = null;
 
   // WebAudio 低延迟 UI / 打字机音效缓存池
   private uiSfxBuffers = new Map<string, AudioBuffer>();
@@ -94,16 +98,22 @@ export class AudioController {
   private triggerBuffer(buf: AudioBuffer, gainScale: number, rate: number): void {
     const ctx = this.getOrCreateContext();
     if (!ctx || ctx.state !== 'running') return;
-    const vol = Math.max(0, Math.min(1, this.settings.sfxVolume * gainScale));
-    if (vol <= 0.001) return;
+    if (this.channelVolume('sfxVolume') === 0) return;
+    // 共享音效总线让正在响的打字、按钮音也能即时静音，不重启缓冲区。
+    if (!this.uiSfxBus) {
+      this.uiSfxBus = ctx.createGain();
+      this.uiSfxBus.gain.value = this.channelVolume('sfxVolume');
+      this.uiSfxBus.connect(ctx.destination);
+    }
 
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
     const gain = ctx.createGain();
-    gain.gain.value = vol;
+    gain.gain.value = Math.max(0, Math.min(1, gainScale));
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.uiSfxBus);
+    src.onended = () => { src.disconnect(); gain.disconnect(); };
     src.start();
   }
 
@@ -114,7 +124,7 @@ export class AudioController {
     key: string,
     options: { gain?: number; rate?: number; minIntervalMs?: number; skipIfSuspended?: boolean } = {},
   ): void {
-    if (this.settings.sfxVolume <= 0 || !this.manifest.sfx[key]) return;
+    if (this.channelVolume('sfxVolume') === 0 || !this.manifest.sfx[key]) return;
     const now = performance.now();
     if (options.minIntervalMs) {
       const prev = this.lastUiSfxAt.get(key) ?? 0;
@@ -165,11 +175,31 @@ export class AudioController {
     });
   }
 
+  private get masterGain(): number {
+    return this.settings.muted ? 0 : this.settings.masterVolume;
+  }
+
+  private channelVolume(channel: 'bgmVolume' | 'sfxVolume' | 'voiceVolume'): number {
+    return this.masterGain * this.settings[channel];
+  }
+
+  // 过场是已混音的独立媒体，不套用 BGM/语音分轨。原生控件可再调低，但不能盖过全局静音/上限。
+  public applyCutsceneVolume(video: HTMLVideoElement): void {
+    video.volume = this.masterGain;
+    video.addEventListener('volumechange', () => {
+      if (video.volume > this.masterGain) video.volume = this.masterGain;
+    });
+  }
+
   public updateSettings(settings: PlayerSettings): void {
     this.settings = settings;
-    if (this.bgmAudio) this.bgmAudio.volume = settings.bgmVolume;
-    if (this.ambientAudio) this.ambientAudio.volume = settings.sfxVolume * 0.6;
-    if (this.voiceAudio) this.voiceAudio.volume = settings.voiceVolume;
+    if (this.bgmAudio) this.bgmAudio.volume = this.channelVolume('bgmVolume');
+    const sfx = this.channelVolume('sfxVolume');
+    if (this.ambientAudio) this.ambientAudio.volume = sfx * 0.6;
+    if (this.voiceGain) this.voiceGain.gain.value = this.channelVolume('voiceVolume');
+    else if (this.voiceAudio) this.voiceAudio.volume = this.channelVolume('voiceVolume');
+    for (const sound of this.activeSfx) sound.volume = sfx;
+    if (this.uiSfxBus) this.uiSfxBus.gain.value = sfx;
   }
 
   public applyBgm(command: 'set' | 'stop' | 'inherit', key: string | null): void {
@@ -190,7 +220,7 @@ export class AudioController {
     this.currentBgmKey = key;
     const audio = new Audio(assetUrl(info.path));
     audio.loop = true;
-    audio.volume = this.settings.bgmVolume;
+    audio.volume = this.channelVolume('bgmVolume');
     audio.play().catch(() => {});
     this.bgmAudio = audio;
   }
@@ -226,7 +256,7 @@ export class AudioController {
     this.currentAmbientKey = key;
     const audio = new Audio(assetUrl(rel));
     audio.loop = true;
-    audio.volume = this.settings.sfxVolume * 0.6;
+    audio.volume = this.channelVolume('sfxVolume') * 0.6;
     audio.play().catch(() => {});
     this.ambientAudio = audio;
   }
@@ -245,8 +275,12 @@ export class AudioController {
     const rel = this.manifest.sfx[key];
     if (!rel) return;
     const audio = new Audio(assetUrl(rel));
-    audio.volume = this.settings.sfxVolume;
-    audio.play().catch(() => {});
+    audio.volume = this.channelVolume('sfxVolume');
+    this.activeSfx.add(audio);
+    const release = () => this.activeSfx.delete(audio);
+    audio.addEventListener('ended', release, { once: true });
+    audio.addEventListener('error', release, { once: true });
+    audio.play().catch(release);
   }
 
   public playVoice(relPath: string | null, onEnded?: () => void): void {
@@ -255,7 +289,7 @@ export class AudioController {
 
     const audio = new Audio(assetUrl(relPath));
     audio.crossOrigin = 'anonymous';
-    audio.volume = this.settings.voiceVolume;
+    audio.volume = this.channelVolume('voiceVolume');
     this.voiceAudio = audio;
     this.isVoicePlaying = true;
 
@@ -269,8 +303,14 @@ export class AudioController {
       const source = this.audioCtx.createMediaElementSource(audio);
       const analyser = this.audioCtx.createAnalyser();
       analyser.fftSize = 128;
+      // 声音包络在增益之前采样：调低音量不会把人物的口型一并关掉。
+      const gain = this.audioCtx.createGain();
+      gain.gain.value = this.channelVolume('voiceVolume');
       source.connect(analyser);
-      analyser.connect(this.audioCtx.destination);
+      analyser.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      this.voiceGain = gain;
+      audio.volume = 1;
       this.voiceAnalyser = analyser;
       this.voiceDataArray = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     } catch {
@@ -297,6 +337,9 @@ export class AudioController {
       this.voiceAudio.src = '';
       this.voiceAudio = null;
     }
+    this.voiceAnalyser?.disconnect();
+    this.voiceGain?.disconnect();
+    this.voiceGain = null;
     this.voiceAnalyser = null;
     this.voiceDataArray = null;
   }
