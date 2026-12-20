@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 const source = readFileSync(new URL('../src/stage/portraitActorLayout.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { neutralPortraitPose, composePortraitPair } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const { neutralPortraitPose, composePortraitPair, resolvePortraitShot, composePortraitShot, blendPortraitShot } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 
 const actor = (leftOfPivot, rightOfPivot, fromTop, headWidth = 95) => ({
   height: 1000, leftOfPivot, rightOfPivot,
@@ -56,4 +56,41 @@ test('a fade or crossing remains continuous rather than jumping straight to oppo
   }
   const lo=compared(1,a.pose.x-0.001),hi=compared(1,a.pose.x+0.001);
   for(const i of [0,1]) assert.ok(Math.abs(lo[i].x-hi[i].x)<0.02);
+});
+
+
+test('explicit native camera cues resolve without guessing ambiguous or unknown shots', () => {
+  assert.deepEqual(resolvePortraitShot('113', ['1', '13']), { kind: 'duet' });
+  assert.deepEqual(resolvePortraitShot('31', ['1', '3']), { kind: 'duet' });
+  assert.deepEqual(resolvePortraitShot('130', ['1', '13']), { kind: 'close', slot: 1, zoom: 1.98 });
+  assert.deepEqual(resolvePortraitShot('1300', ['1', '13']), { kind: 'close', slot: 1, zoom: 2.13 });
+  assert.deepEqual(resolvePortraitShot('S_100', ['1', '13']), { kind: 'close', slot: 0, zoom: 2.13 });
+  for (const [cue, positions] of [
+    ['13', ['1', '13']], ['100', ['1', '10']], ['101', ['1', '1']],
+    ['black', ['1', '13']], ['2', ['1', '13']], ['ZZ_100', ['1', '13']], [null, ['1', '13']],
+  ]) assert.equal(resolvePortraitShot(cue, positions), null);
+});
+
+for (const f of frames) test(`${f.width}×${f.height} · game-like close-up pans a full-size secondary actor out, not upwards`, () => {
+  const models = [ { ...actor(660, 490, 246, 260), height: 2080 },
+    { ...actor(362, 427, 221, 200), height: 2260 } ];
+  const cam = { x: 41, y: 0, scale: 1.12 };
+  const pose = token => composePortraitShot(f, models, cam, resolvePortraitShot(token, ['1', '13']))
+    .map(p=>project(f,cam,p));
+  const mid = pose('113'), arcana = pose('1300'), privaty = pose('S_100');
+  assert.ok(mid.every(p=>p.y > f.height)); // lower bodies can continue behind dialogue
+  assert.ok(mid[0].x < f.width * 0.2 && mid[1].x > f.width * 0.7);
+  for (const [i, focused] of [[0, privaty], [1, arcana]]) {
+    near(focused[0].scale, focused[1].scale);
+    near(focused[0].y, focused[1].y);
+    assert.ok(focused[i].scale / mid[i].scale > 1.9);
+    assert.ok(focused[i].x > f.width * 0.45 && focused[i].x < f.width * 0.55);
+    const faceY = focused[i].y - (models[i].height - models[i].face.fromTop) * focused[i].scale;
+    assert.ok(f.top < faceY && faceY < f.faceBottom);
+  }
+  assert.ok(arcana[0].x + models[0].rightOfPivot * arcana[0].scale < 0);
+  assert.ok(privaty[1].x - models[1].leftOfPivot * privaty[1].scale > f.width);
+  const crossing = arcana.map((p,i)=>blendPortraitShot(p, privaty[i], 0.5));
+  near(crossing[0].y,crossing[1].y);
+  assert.equal(composePortraitShot(f, [models[0], { ...models[1], face: undefined }], cam, {kind:'duet'}), null);
 });

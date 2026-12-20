@@ -204,3 +204,82 @@ export function composePortraitPair(
     rightX, scaleLimit(right, left, 'left'));
   return ordered ? [leftPose, rightPose] : [rightPose, leftPose];
 }
+
+
+export type PortraitShot = { kind: 'duet' } | { kind: 'close'; slot: 0 | 1; zoom: number };
+
+/** Only interpret unambiguous, explicit lens cues for two visible named slots. */
+export function resolvePortraitShot(token: string | undefined, slots: readonly [string, string]): PortraitShot | null {
+  const valid = /^[1-9]\d*$/;
+  if (slots[0] === slots[1] || !slots.every(slot => valid.test(slot))) return null;
+  const cue = /^(?:(?:XXS|XS|S)_)?([1-9]\d*)$/.exec(token?.trim() ?? '');
+  if (!cue || slots.includes(cue[1])) return null;
+  const numeral = cue[1];
+  const duet = numeral === slots[0] + slots[1] || numeral === slots[1] + slots[0];
+  const focused = ([0, 1] as const).flatMap(slot => {
+    const code = slots[slot];
+    if (numeral === code + '0') return [{ slot, zoom: 1.98 }];
+    if (numeral === code + '00') return [{ slot, zoom: 2.13 }];
+    return [];
+  });
+  if (duet && !focused.length && cue[0] === numeral) return { kind: 'duet' };
+  if (!duet && focused.length === 1) return { kind: 'close', ...focused[0] };
+  return null;
+}
+
+/**
+ * Match the FOV of the in-game portrait presentation rather than fitting both
+ * full bodies between the toolbar and dialogue. The feet stay behind the
+ * dialogue; on an explicit close-up the other actor moves out of the shot.
+ *
+ * Framing reference (384 × 854): chapter I:01 at 01:32 (duet), 02:04.5
+ * (Arcana), 02:08.2 (Privaty), bilibili.com/video/BV1bNSdBcEZm/?p=2 .
+ */
+export function composePortraitShot(
+  frame: PortraitActorFrame, bounds: readonly [PortraitActorBounds, PortraitActorBounds],
+  camera: ActorPose, shot: PortraitShot,
+): [ActorPose, ActorPose] | null {
+  if (bounds.some(b => !b.face || !Number.isFinite(b.height) || b.height <= 0)) return null;
+  const { width, height } = frame;
+  const naturalHeight = Math.min(height, width / 0.45);
+  const average = (bounds[0].height + bounds[1].height) * 0.5;
+  const mediumScale = naturalHeight * 0.89 / average;
+  const pivotXs = [width * 0.09, width * 0.79];
+  let feet = height * 1.14;
+  let scale = mediumScale;
+  if (shot.kind === 'close') {
+    const b = bounds[shot.slot], face = b.face!;
+    scale = Math.min(mediumScale * shot.zoom, (frame.right - frame.left) * 0.60 / Math.max(1, face.left + face.right));
+    const head = height * clamp(0.10 + 0.55 * (average - b.height) / average, 0.05, 0.22);
+    // Hair may reach the toolbar, but the face center may not hide beneath it.
+    const faceY = Math.max(head + face.fromTop * scale, frame.top + height * 0.05);
+    feet = faceY + (b.height - face.fromTop) * scale;
+    const other = (1 - shot.slot) as 0 | 1;
+    const separation = (pivotXs[other] - pivotXs[shot.slot]) * scale / mediumScale;
+    pivotXs[shot.slot] = width * 0.49;
+    // Move the same full-size model laterally out of view, not up or away.
+    const offstage = pivotXs[shot.slot] + separation;
+    pivotXs[other] = other === 0
+      ? Math.min(offstage, -bounds[other].rightOfPivot * scale - 8)
+      : Math.max(offstage, width + bounds[other].leftOfPivot * scale + 8);
+  }
+  const place = (i: 0 | 1): ActorPose => {
+    const face = bounds[i].face!;
+    const offstage = shot.kind === 'close' && i !== shot.slot;
+    const x = offstage ? pivotXs[i] : clamp(pivotXs[i], 6 + face.left * scale, width - 6 - face.right * scale);
+    return {
+      x: (x - width * 0.5 - camera.x) / camera.scale,
+      y: (feet - height * 0.5 - camera.y) / camera.scale,
+      scale: scale / camera.scale,
+    };
+  };
+  return [place(0), place(1)];
+}
+
+export function blendPortraitShot(from: ActorPose, to: ActorPose, t: number): ActorPose {
+  return {
+    x: from.x + (to.x - from.x) * t,
+    y: from.y + (to.y - from.y) * t,
+    scale: from.scale + (to.scale - from.scale) * t,
+  };
+}
