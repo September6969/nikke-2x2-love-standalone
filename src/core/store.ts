@@ -24,6 +24,8 @@ const DEFAULT_PROGRESS: PlayerProgress = {
   settings: {
     language: 'zh-CN',
     nickname: '指挥官',
+    masterVolume: 1,
+    muted: false,
     bgmVolume: 0.65,
     sfxVolume: 0.8,
     voiceVolume: 1.0,
@@ -84,6 +86,12 @@ export class ProgressStore {
           ...(loaded.settings || {}),
         },
       };
+      // 旧存档没有总音量/静音字段；损坏的数值也不能交给 HTMLMediaElement.volume。
+      const s = this.state.settings;
+      for (const key of ['masterVolume', 'bgmVolume', 'sfxVolume', 'voiceVolume'] as const) {
+        s[key] = Number.isFinite(s[key]) ? Math.min(1, Math.max(0, s[key])) : DEFAULT_PROGRESS.settings[key];
+      }
+      s.muted = s.muted === true;
     }
 
     // 确保入口节点（序章）始终处于已解锁状态

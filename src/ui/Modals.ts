@@ -1,3 +1,4 @@
+import { mountVolumeControls } from './VolumeControls';
 import { AudioController, assetUrl, dataUrl } from '../core/audio';
 import { ProgressStore, formatDisplayText } from '../core/store';
 import { DynamicCgPreview } from '../stage/StageRenderer';
@@ -515,18 +516,7 @@ export function showSettingsJukeboxModal(
                 <option value="ja" ${s.language === 'ja' ? 'selected' : ''}>日本語</option>
               </select>
             </label>
-            <label class="setting-row">
-              <span>BGM 音量 (${Math.round(s.bgmVolume * 100)}%)</span>
-              <input id="set-bgm" type="range" min="0" max="1" step="0.05" value="${s.bgmVolume}" />
-            </label>
-            <label class="setting-row">
-              <span>音效音量 (${Math.round(s.sfxVolume * 100)}%)</span>
-              <input id="set-sfx" type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" />
-            </label>
-            <label class="setting-row">
-              <span>语音音量 (${Math.round(s.voiceVolume * 100)}%)</span>
-              <input id="set-voice" type="range" min="0" max="1" step="0.05" value="${s.voiceVolume}" />
-            </label>
+            <div class="volume-controls"></div>
             <div class="settings-danger">
               <button class="btn-outline" id="set-unlock-all">全部节点/图鉴/道具解锁</button>
               <button class="btn-danger" id="set-reset-all">清空本地进度</button>
@@ -559,23 +549,16 @@ export function showSettingsJukeboxModal(
   `;
   host.hidden = false;
 
-  const saveSettings = async () => {
-    const nickEl = host.querySelector('#set-nick') as HTMLInputElement;
-    const langEl = host.querySelector('#set-lang') as HTMLSelectElement;
-    const bgmEl = host.querySelector('#set-bgm') as HTMLInputElement;
-    const sfxEl = host.querySelector('#set-sfx') as HTMLInputElement;
-    const voiceEl = host.querySelector('#set-voice') as HTMLInputElement;
-    store.state.settings.nickname = nickEl.value.trim() || '指挥官';
-    store.state.settings.language = (langEl.value as 'zh-CN' | 'ja') || 'zh-CN';
-    store.state.settings.bgmVolume = Number(bgmEl.value);
-    store.state.settings.sfxVolume = Number(sfxEl.value);
-    store.state.settings.voiceVolume = Number(voiceEl.value);
-    audio.updateSettings(store.state.settings);
-    await store.save();
-  };
-
-  host.querySelectorAll('#set-nick, #set-lang, #set-bgm, #set-sfx, #set-voice').forEach((el) => {
-    el.addEventListener('change', () => void saveSettings());
+  mountVolumeControls(host.querySelector<HTMLElement>('.volume-controls')!, store, audio);
+  const nickEl = host.querySelector<HTMLInputElement>('#set-nick')!;
+  const langEl = host.querySelector<HTMLSelectElement>('#set-lang')!;
+  nickEl.addEventListener('change', () => {
+    s.nickname = nickEl.value.trim() || '指挥官';
+    void store.save();
+  });
+  langEl.addEventListener('change', () => {
+    s.language = langEl.value === 'ja' ? 'ja' : 'zh-CN';
+    void store.save();
   });
 
   host.querySelector('#set-unlock-all')?.addEventListener('click', async () => {

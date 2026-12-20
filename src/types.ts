@@ -213,6 +213,8 @@ export interface SaveSlot {
 export interface PlayerSettings {
   language: TextLang;
   nickname: string;
+  masterVolume: number;
+  muted: boolean;
   bgmVolume: number;
   sfxVolume: number;
   voiceVolume: number;
