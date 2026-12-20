@@ -16,12 +16,16 @@ import { parseCameraToken, resolveActorSlotTransform } from '../core/camera';
 import type { GameManifest, SceneActor, SceneLine } from '../types';
 import { createSpineInstance, loadBackgroundTexture, loadSpineData } from './SpineLoader';
 import {
+  blendPortraitShot,
   composePortraitPair,
+  composePortraitShot,
+  resolvePortraitShot,
   composePortraitPose,
   neutralPortraitPose,
   type ActorPose,
   type PortraitActorBounds,
   type PortraitActorFrame,
+  type PortraitShot,
 } from './portraitActorLayout';
 import type { Rect } from './anonymousDuet';
 import { composeAnonymousPortraitDuet } from './portraitDuet';
@@ -96,6 +100,7 @@ export class StageRenderer {
   private renderToken = 0;
   private portraitFrame: PortraitActorFrame | null = null;
   private portraitObserver: ResizeObserver | null = null;
+  private portraitShot: { cast: [ActiveActorSlot, ActiveActorSlot]; from: PortraitShot | null; to: PortraitShot | null } | null = null;
   private portraitDuet: { left: ActiveActorSlot; right: ActiveActorSlot; stable: boolean } | null = null;
 
   constructor(
@@ -304,6 +309,15 @@ export class StageRenderer {
 
     // 3. 镜头与黑幕状态
     const cam = line.camera;
+    const slots = [...this.activeActors.values()].sort((a, b) => a.slotIndex - b.slotIndex);
+    this.portraitShot = null;
+    if (this.actorsLayer.visible && slots.length === 2 && slots.every(slot => slot.portraitBounds.face)) {
+      const [left, right] = slots;
+      const positions = [left.position, right.position] as const;
+      const from = resolvePortraitShot(cam?.from ?? undefined, positions);
+      const to = resolvePortraitShot(cam?.to ?? undefined, positions);
+      if (from || to) this.portraitShot = { cast: [left, right], from, to };
+    }
     const fromPose = parseCameraToken(cam?.from, line.actors);
     const toPose = parseCameraToken(cam?.to, line.actors);
     const w = this.app.screen.width;
@@ -630,6 +644,25 @@ export class StageRenderer {
       }
     }
     const pair = actors.length === 2 ? composePortraitPair(frame, actors[0], actors[1], this.camCurrent) : null;
+    const shot = this.portraitShot;
+    if (pair && shot && this.actorsLayer.visible &&
+        actors.every(({ slot }) => shot.cast.includes(slot))) {
+      const [left, right] = shot.cast;
+      const bounds = [left.portraitBounds, right.portraitBounds] as const;
+      const from = shot.from ? composePortraitShot(frame, bounds, this.camCurrent, shot.from) : null;
+      const to = shot.to ? composePortraitShot(frame, bounds, this.camCurrent, shot.to) : null;
+      if (from || to) {
+        const progress = this.camDuration <= 0.05 ? 1 : 1 - (1 - this.camElapsed / this.camDuration) ** 3;
+        const fade = Math.min(left.spine.alpha, right.spine.alpha);
+        for (const [i, { slot }] of actors.entries()) {
+          const j = slot === left ? 0 : 1;
+          const pose = blendPortraitShot(pair[i], blendPortraitShot(from?.[j] ?? pair[i], to?.[j] ?? pair[i], progress), fade);
+          slot.spine.position.set(pose.x, pose.y);
+          slot.spine.scale.set(pose.scale);
+        }
+        return;
+      }
+    }
     for (const [i, actor] of actors.entries()) {
       const composed = pair?.[i] ?? composePortraitPose(frame, actor.bounds, actor.pose, this.camCurrent);
       actor.slot.spine.position.set(composed.x, composed.y);
