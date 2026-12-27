@@ -761,6 +761,7 @@ export class DynamicCgPreview {
     this.app = new Application({
       resizeTo: hostEl,
       backgroundColor: 0x05070d,
+      backgroundAlpha: fitMode === 'cover' ? 0 : 1,
       antialias: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
@@ -796,15 +797,20 @@ export class DynamicCgPreview {
     const data = this.cgSpine.skeleton.data;
     const refW = data.width > 100 ? data.width : 1920;
     const refH = data.height > 100 ? data.height : 1080;
-    // cover 模式按画面有效构图区对齐：使两位角色上半身与手部完整落入主视觉区，不沉在屏底被裁切
+    // cover 模式保持画幅左右无缝铺满，避免左侧露出底色，同时让双人立绘略偏右避开左侧文字区
     const scale =
       this.fitMode === 'cover'
-        ? Math.max(w / refW, h / refH) * 1.04
+        ? Math.max(w / refW, h / refH) * 1.12
         : Math.min(w / refW, h / refH);
     this.cgSpine.scale.set(scale);
+    const drawW = refW * scale;
     const drawH = refH * scale;
+    const xPos =
+      this.fitMode === 'cover'
+        ? Math.max(w - drawW * 0.5, Math.min(w * 0.53, drawW * 0.5))
+        : w / 2;
     const yOffset = this.fitMode === 'cover' ? h + drawH * 0.04 : h - (h - drawH) / 2;
-    this.cgSpine.position.set(this.fitMode === 'cover' ? w * 0.54 : w / 2, yOffset);
+    this.cgSpine.position.set(xPos, yOffset);
   }
 
   public destroy(): void {

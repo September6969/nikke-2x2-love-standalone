@@ -3,20 +3,29 @@ import { ProgressStore } from '../core/store';
 import type { FlowNode, GameManifest } from '../types';
 import { showNoticeDialog } from './Modals';
 
+export type FlowTabMode = 'part1' | 'part2' | 'all';
+
+export interface FlowViewState {
+  tab: FlowTabMode;
+  scale: number;
+  panX: number;
+  panY: number;
+  needsCenterY: boolean;
+  lastGroupKey: string | null;
+}
+
 interface Point {
   x: number;
   y: number;
 }
 
 function measurePinch(points: Map<number, Point>) {
-  const [a, b] = points.values();
+  const [a, b] = Array.from(points.values());
   return {
     center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-    distance: Math.hypot(a.x - b.x, a.y - b.y),
+    distance: Math.hypot(b.x - a.x, b.y - a.y),
   };
 }
-
-type TabMode = 'part1' | 'part2' | 'all';
 
 interface PositionedNode {
   node: FlowNode;
@@ -25,8 +34,55 @@ interface PositionedNode {
 }
 
 /**
+ * 把底层 lane 代码（如 s_a_01、t_p_bad、t_a_real）转换为玩家一眼能懂的路线标签与配色类名
+ */
+function describeLane(node: FlowNode, isJa: boolean): { label: string; cls: string } {
+  if (node.difficulty === 11062) {
+    return node.groupKey.includes('hidden')
+      ? { label: isJa ? '隠し章' : '隐藏章', cls: 'lane-hidden' }
+      : { label: isJa ? 'エピローグ' : '尾声', cls: 'lane-hidden' };
+  }
+  const raw = node.lane.toLowerCase();
+  if (raw === 'main') return { label: isJa ? 'メイン' : '主线', cls: 'lane-main' };
+  if (raw === 'bad') return { label: isJa ? 'バッド' : '坏结局', cls: 'lane-bad' };
+  if (raw === 'a') return { label: isJa ? 'アルカナ' : '阿尔卡娜', cls: 'lane-arcana' };
+  if (raw === 'p') return { label: isJa ? 'プリバティ' : '普丽瓦蒂', cls: 'lane-privaty' };
+  if (raw === 's') return { label: isJa ? '生徒ルート' : '学生线', cls: 'lane-main' };
+  if (raw === 't') return { label: isJa ? '先生ルート' : '教师线', cls: 'lane-main' };
+
+  const tokens = raw.split('_');
+  const role = tokens[0] === 's' ? (isJa ? '生徒' : '学生') : tokens[0] === 't' ? (isJa ? '先生' : '教师') : '';
+  const who = tokens.includes('a')
+    ? isJa ? 'アルカナ' : '阿尔卡娜'
+    : tokens.includes('p')
+      ? isJa ? 'プリバティ' : '普丽瓦蒂'
+      : '';
+  const endTag = tokens.includes('bad')
+    ? isJa ? 'BAD' : '坏结局'
+    : tokens.includes('true')
+      ? isJa ? 'TRUE' : '真结局'
+      : tokens.includes('real')
+        ? isJa ? 'REAL' : '真结局'
+        : tokens.includes('normal')
+          ? isJa ? 'NORMAL' : '普通结局'
+          : '';
+
+  const parts = [role, who, endTag].filter(Boolean);
+  const cls = tokens.includes('bad')
+    ? 'lane-bad'
+    : tokens.includes('a')
+      ? 'lane-arcana'
+      : tokens.includes('p')
+        ? 'lane-privaty'
+        : 'lane-other';
+
+  return { label: parts.join('·') || raw.toUpperCase(), cls };
+}
+
+/**
  * 活动剧情流程图（Story Flow）
- * 按 columnIndex 与 lane 还原拓扑排布，支持拖拽缩放、解锁条件/道具展示与点击进入剧情。
+ * - 支持跨页面保留当前篇章、缩放与平移位置
+ * - 自动去重连线，标注人类可读路线标签与章节分隔说明（Story I / Story II / 尾声与隐藏章）
  */
 export class FlowMapView {
   private container: HTMLElement;
@@ -35,12 +91,14 @@ export class FlowMapView {
   private audio: AudioController;
   private onStartNode: (groupKey: string) => void;
   private onBackHub: () => void;
+  private onStateChange?: (state: FlowViewState) => void;
 
-  private tab: TabMode = 'part1';
+  private tab: FlowTabMode = 'part1';
   private scale = 0.85;
   private panX = 48;
   private panY = 48;
   private needsCenterY = true;
+  private lastGroupKey: string | null = null;
   private dragMoved = false;
   private viewportEvents: AbortController | null = null;
   private viewportResize: ResizeObserver | null = null;
@@ -55,6 +113,8 @@ export class FlowMapView {
     audio: AudioController,
     onStartNode: (groupKey: string) => void,
     onBackHub: () => void,
+    initialState?: Partial<FlowViewState>,
+    onStateChange?: (state: FlowViewState) => void,
   ) {
     this.container = container;
     this.manifest = manifest;
@@ -62,7 +122,29 @@ export class FlowMapView {
     this.audio = audio;
     this.onStartNode = onStartNode;
     this.onBackHub = onBackHub;
+    this.onStateChange = onStateChange;
+
+    if (initialState) {
+      if (initialState.tab) this.tab = initialState.tab;
+      if (typeof initialState.scale === 'number') this.scale = initialState.scale;
+      if (typeof initialState.panX === 'number') this.panX = initialState.panX;
+      if (typeof initialState.panY === 'number') this.panY = initialState.panY;
+      if (typeof initialState.needsCenterY === 'boolean') this.needsCenterY = initialState.needsCenterY;
+      this.lastGroupKey = initialState.lastGroupKey ?? null;
+    }
+
     this.render();
+  }
+
+  private emitState(): void {
+    this.onStateChange?.({
+      tab: this.tab,
+      scale: this.scale,
+      panX: this.panX,
+      panY: this.panY,
+      needsCenterY: this.needsCenterY,
+      lastGroupKey: this.lastGroupKey,
+    });
   }
 
   private getFilteredNodes(): FlowNode[] {
@@ -80,7 +162,6 @@ export class FlowMapView {
     const colMap = new Map<number, number>();
     colValues.forEach((c, idx) => colMap.set(c, idx));
 
-    // 同一列内按 lane/flowId 排序，对称展开纵向坐标避免连线重叠
     const byCol = new Map<number, FlowNode[]>();
     for (const n of nodes) {
       const col = colMap.get(n.columnIndex) ?? 0;
@@ -92,7 +173,7 @@ export class FlowMapView {
     const colWidth = 310;
     const rowHeight = 148;
     const maxColItems = Math.max(1, ...Array.from(byCol.values()).map((l) => l.length));
-    const centerY = Math.max(360, (maxColItems * rowHeight) / 2 + 80);
+    const centerY = Math.max(360, (maxColItems * rowHeight) / 2 + 100);
 
     const result: PositionedNode[] = [];
     for (const [col, list] of byCol.entries()) {
@@ -114,10 +195,8 @@ export class FlowMapView {
   }
 
   public render(): void {
-    this.viewportEvents?.abort();
-    this.viewportResize?.disconnect();
-    this.dragMoved = false;
     const lang = this.store.state.settings.language;
+    const isJa = lang === 'ja';
     const nodes = this.getFilteredNodes();
     const positioned = this.computeLayout(nodes);
     const posMap = new Map(positioned.map((p) => [p.node.groupKey, p]));
@@ -125,42 +204,39 @@ export class FlowMapView {
     const maxX = Math.max(1200, ...positioned.map((p) => p.x + 340));
     const maxY = Math.max(760, ...positioned.map((p) => p.y + 220));
 
-    // 构建可见连线
+
+    // 收集并严格去重连线（避免同一对节点重叠绘制多条 SVG 曲线）
     const nodeKeys = new Set(nodes.map((n) => n.groupKey));
-    const visibleEdges = this.manifest.edges.filter(
-      (e) => e.fromGroup && nodeKeys.has(e.fromGroup) && nodeKeys.has(e.toGroup),
-    );
-    // 也补充 nextGroup 直连（如序章 -> 1ch_01）
-    const edgeSet = new Set(visibleEdges.map((e) => `${e.fromGroup}->${e.toGroup}`));
-    const extraLinks: Array<{ from: string; to: string; requires: number[] }> = [];
+    const dedupLinks: Array<{ from: string; to: string }> = [];
+    const seenPairs = new Set<string>();
+    const addLink = (from: string | null, to: string | null) => {
+      if (!from || !to || !nodeKeys.has(from) || !nodeKeys.has(to)) return;
+      const pair = `${from}->${to}`;
+      if (seenPairs.has(pair)) return;
+      seenPairs.add(pair);
+      dedupLinks.push({ from, to });
+    };
+
+    for (const e of this.manifest.edges) {
+      addLink(e.fromGroup, e.toGroup);
+    }
     for (const n of nodes) {
-      if (n.nextGroup && nodeKeys.has(n.nextGroup) && !edgeSet.has(`${n.groupKey}->${n.nextGroup}`)) {
-        extraLinks.push({ from: n.groupKey, to: n.nextGroup, requires: [] });
-      }
+      if (n.nextGroup) addLink(n.groupKey, n.nextGroup);
       if (n.hiddenCondition > 0) {
         const req = nodes.find((x) => x.flowId === n.hiddenCondition);
-        if (req && !edgeSet.has(`${req.groupKey}->${n.groupKey}`)) {
-          extraLinks.push({ from: req.groupKey, to: n.groupKey, requires: [] });
-        }
+        if (req) addLink(req.groupKey, n.groupKey);
       }
     }
 
-    const svgLines = [
-      ...visibleEdges.map((e) => ({
-        from: e.fromGroup!,
-        to: e.toGroup,
-        requires: e.requires,
-      })),
-      ...extraLinks,
-    ]
+    const svgLines = dedupLinks
       .map((link) => {
         const p1 = posMap.get(link.from);
         const p2 = posMap.get(link.to);
         if (!p1 || !p2) return '';
         const x1 = p1.x + 236;
-        const y1 = p1.y + 54;
+        const y1 = p1.y + 56;
         const x2 = p2.x;
-        const y2 = p2.y + 54;
+        const y2 = p2.y + 56;
         const cx = (x1 + x2) / 2;
         const active =
           this.store.isNodeCompleted(link.from) && this.store.isNodeUnlocked(p2.node);
@@ -169,22 +245,40 @@ export class FlowMapView {
       })
       .join('');
 
+    // 在画布上方标出章节区段锚点，让 Story I -> Story II -> 尾声/隐藏章 的拓扑一目了然
+    const sectionMarkers: string[] = [];
+    const markerDefs: Array<{ groupKey: string; text: string; cls: string }> = [
+      { groupKey: 'event_twoxtwolove_1ch_prologue', text: isJa ? 'STORY I · 序章' : 'STORY I · 序章', cls: 'is-p1' },
+      { groupKey: 'event_twoxtwolove_2ch_01', text: isJa ? 'STORY II · 後編' : 'STORY II · 后篇', cls: 'is-p2' },
+      { groupKey: 'event_twoxtwolove_2ch_epilogue', text: isJa ? 'エピローグ · 隠し章' : '尾声 · 隐藏章', cls: 'is-hidden' },
+    ];
+    for (const def of markerDefs) {
+      const p = posMap.get(def.groupKey);
+      if (p) {
+        sectionMarkers.push(
+          `<div class="flow-section-tag ${def.cls}" style="left:${p.x}px;top:${p.y - 36}px;">${def.text}</div>`,
+        );
+      }
+    }
+
     const cardsHtml = positioned
       .map(({ node, x, y }) => {
         const unlocked = this.store.isNodeUnlocked(node);
         const completed = this.store.isNodeCompleted(node.groupKey);
         const isHidden = node.difficulty === 11062;
-        const title = lang === 'ja' ? node.titleJa : node.titleZh;
+        const isLast = this.lastGroupKey === node.groupKey;
+        const title = isJa ? node.titleJa : node.titleZh;
+        const laneInfo = describeLane(node, isJa);
         const thumbHtml = node.thumbnailPath
           ? `<img src="${assetUrl(node.thumbnailPath)}" alt="" loading="lazy" />`
-          : `<div class="flow-card__thumb-empty">${isHidden ? 'HIDDEN' : 'STORY'}</div>`;
+          : `<div class="flow-card__thumb-empty"><span class="flow-card__thumb-mark">${isHidden ? '★' : unlocked ? '♥' : '?'}</span><span>${isHidden ? 'HIDDEN' : 'STORY'}</span></div>`;
 
         const itemBadges = node.items
           .map((itemId) => {
             const item = this.manifest.items.find((i) => i.id === itemId);
             if (!item) return '';
             const owned = this.store.hasItem(itemId);
-            const label = lang === 'ja' ? item.nameJa : item.nameZh;
+            const label = isJa ? item.nameJa : item.nameZh;
             return `<span class="flow-card__item ${owned ? 'is-owned' : ''}" title="${label}">${
               item.iconPath ? `<img src="${assetUrl(item.iconPath)}" alt="${label}" />` : '★'
             }</span>`;
@@ -194,18 +288,22 @@ export class FlowMapView {
         return `
           <div class="flow-card ${unlocked ? 'is-unlocked' : 'is-locked'} ${completed ? 'is-completed' : ''} ${
             isHidden ? 'is-hidden-ep' : ''
-          }" data-group="${node.groupKey}" style="left:${x}px;top:${y}px;">
+          } ${isLast ? 'is-last-played' : ''} ${laneInfo.cls}" data-group="${node.groupKey}" style="left:${x}px;top:${y}px;">
             <div class="flow-card__thumb">${thumbHtml}</div>
             <div class="flow-card__body">
               <div class="flow-card__meta">
-                <span class="flow-card__lane">${node.lane.toUpperCase()}</span>
+                <span class="flow-card__lane ${laneInfo.cls}">${laneInfo.label}</span>
                 <span class="flow-card__status">${
-                  completed ? '✓ 已通关' : unlocked ? '可游玩' : '未解锁'
+                  completed
+                    ? isJa ? '✓ クリア' : '✓ 已通关'
+                    : unlocked
+                      ? isJa ? '再生可' : '可游玩'
+                      : isJa ? '未開放' : '未解锁'
                 }</span>
               </div>
               <div class="flow-card__title" title="${title}">${title}</div>
               <div class="flow-card__foot">
-                <span class="flow-card__lines">${node.lineCount} 句</span>
+                <span class="flow-card__lines">${node.lineCount} ${isJa ? '行' : '句'}</span>
                 <div class="flow-card__items">${itemBadges}</div>
               </div>
             </div>
@@ -215,54 +313,62 @@ export class FlowMapView {
       .join('');
 
     const ratio = this.store.getCompletionRatio();
+    const allUnlocked = this.store.state.unlockedNodes.length >= this.manifest.nodes.length;
     const bgKey = this.tab === 'part2' ? 'ui_event_bg_2x2love_part2' : 'ui_event_bg_2x2love_part1';
     const bgPath = this.manifest.uiImages[bgKey] || this.manifest.uiImages['ui_event_bg_2x2love_part1'];
     const ticketPath = this.manifest.uiImages['icn_event_story_ticket_twoxtwolove'];
 
     this.container.innerHTML = `
-      <div class="flow-screen">
+      <div class="flow-screen is-theme-${this.tab}">
         ${bgPath ? `<div class="flow-bg-art" style="background-image:url('${assetUrl(bgPath)}')"></div>` : ''}
         <header class="flow-topbar">
           <div class="flow-topbar__left">
-            <button class="btn-ghost" id="flow-back-btn">← 返回活动主页</button>
-            <h2 class="flow-topbar__title">STORY FLOW // 剧情流程图</h2>
+            <button class="btn-ghost" id="flow-back-btn">← ${isJa ? 'ホーム' : '主页'}</button>
+            <h2 class="flow-topbar__title">${isJa ? 'ストーリーフロー' : '剧情流程图'}</h2>
           </div>
           <div class="flow-tabs">
-            <button class="flow-tab ${this.tab === 'part1' ? 'is-active' : ''}" data-tab="part1">STORY I (Part 1)</button>
-            <button class="flow-tab ${this.tab === 'part2' ? 'is-active' : ''}" data-tab="part2">STORY II + 隐藏章</button>
-            <button class="flow-tab ${this.tab === 'all' ? 'is-active' : ''}" data-tab="all">全览 (117 节点)</button>
+            <button class="flow-tab ${this.tab === 'part1' ? 'is-active' : ''}" data-tab="part1">Story I</button>
+            <button class="flow-tab ${this.tab === 'part2' ? 'is-active' : ''}" data-tab="part2">${isJa ? 'Story II・隠し' : 'Story II · 隐藏'}</button>
+            <button class="flow-tab ${this.tab === 'all' ? 'is-active' : ''}" data-tab="all">${isJa ? '全体 117' : '全览 117'}</button>
           </div>
           <div class="flow-topbar__right">
             <span class="flow-progress">
               ${ticketPath ? `<img class="flow-ticket-icon" src="${assetUrl(ticketPath)}" alt="" />` : ''}
-              进度 ${this.store.state.completedNodes.length}/${this.manifest.nodes.length} (${ratio}%)
+              ${this.store.state.completedNodes.length}/${this.manifest.nodes.length} (${ratio}%)
             </span>
             <div class="flow-zoom-group">
-              <button class="btn-outline" id="flow-zoom-out" title="缩小">－</button>
+              <button class="btn-outline" id="flow-zoom-out" title="${isJa ? '縮小' : '缩小'}">－</button>
               <span class="flow-zoom-pct" id="flow-zoom-pct">${Math.round(this.scale * 100)}%</span>
-              <button class="btn-outline" id="flow-zoom-in" title="放大">＋</button>
+              <button class="btn-outline" id="flow-zoom-in" title="${isJa ? '拡大' : '放大'}">＋</button>
             </div>
-            <button class="btn-outline" id="flow-reset-view">居中</button>
-            <button class="btn-accent" id="flow-unlock-all">全节点自由解锁</button>
+            <button class="btn-outline" id="flow-reset-view">${isJa ? '中央' : '居中'}</button>
+            <button class="btn-outline ${allUnlocked ? 'is-active' : ''}" id="flow-unlock-all">${
+              allUnlocked
+                ? isJa ? '全開放済み' : '已全部解锁'
+                : isJa ? '全開放' : '解锁全部'
+            }</button>
           </div>
         </header>
         <div class="flow-viewport" id="flow-viewport">
           <div class="flow-canvas" id="flow-canvas" style="width:${maxX}px;height:${maxY}px;transform:translate(${this.panX}px,${this.panY}px) scale(${this.scale});">
             <svg class="flow-svg" width="${maxX}" height="${maxY}">${svgLines}</svg>
+            ${sectionMarkers.join('')}
             ${cardsHtml}
           </div>
           <div class="flow-hint">
-            <span class="flow-hint__pointer">左键拖拽画布 · 滚轮/右上角缩放 · 点击节点开始剧情</span>
-            <span class="flow-hint__touch">单指拖动 · 双指或 ＋/－ 缩放 · 轻触节点开始</span>
+            <span class="flow-hint__pointer">${isJa ? 'ドラッグで移動 · ホイールで拡縮 · クリックで再生' : '拖拽画布 · 滚轮缩放 · 点击节点游玩'}</span>
+            <span class="flow-hint__touch">${isJa ? '1本指で移動 · ピンチで拡縮 · タップで再生' : '单指拖动 · 双指缩放 · 轻触节点游玩'}</span>
           </div>
         </div>
       </div>
     `;
 
+    this.viewportEvents?.abort();
+    this.viewportResize?.disconnect();
     this.viewportEl = this.container.querySelector('#flow-viewport');
     this.canvasEl = this.container.querySelector('#flow-canvas');
-    if (this.viewportEl) this.trackViewportSize(this.viewportEl, positioned[0]);
     this.bindEvents();
+    if (this.viewportEl) this.trackViewportSize(this.viewportEl, positioned[0]);
   }
 
   private updateTransform(): void {
@@ -271,18 +377,20 @@ export class FlowMapView {
     }
     const pctEl = this.container.querySelector('#flow-zoom-pct');
     if (pctEl) pctEl.textContent = `${Math.round(this.scale * 100)}%`;
+    this.emitState();
   }
 
   private bindEvents(): void {
     this.container.querySelector('#flow-back-btn')?.addEventListener('click', () => {
       this.audio.playUiSfx('uis_back', { gain: 0.65 });
+      this.emitState();
       this.onBackHub();
     });
 
     this.container.querySelectorAll<HTMLButtonElement>('.flow-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio.playUiSfx('uis_tap', { gain: 0.6 });
-        this.tab = (btn.dataset.tab as TabMode) || 'part1';
+        this.tab = (btn.dataset.tab as FlowTabMode) || 'part1';
         this.panX = 48;
         this.scale = this.tab === 'all' ? 0.52 : 0.82;
         this.needsCenterY = true;
@@ -333,11 +441,13 @@ export class FlowMapView {
           this.audio.playUiSfx('nv_needselect', { gain: 0.6 });
           void showNoticeDialog({
             title: '节点尚未解锁',
-            message: '请先通关前置剧情节点以正常推进路线，或点击流程图右上角「全节点自由解锁」直接体验全部剧情。',
+            message: '请先通关前置剧情节点以正常推进路线，或点击流程图右上角「解锁全部」直接体验全部剧情。',
             audio: this.audio,
           });
           return;
         }
+        this.lastGroupKey = gk;
+        this.emitState();
         this.audio.playUiSfx('uis_button', { gain: 0.72 });
         this.onStartNode(gk);
       });
@@ -363,12 +473,9 @@ export class FlowMapView {
         drag = startDrag(point);
         this.dragMoved = false;
       } else {
-        // Any two-finger action is a map gesture, never an activation of a card.
         this.dragMoved = true;
       }
       points.set(e.pointerId, point);
-      // Capture on the original target so a tap still reaches its card. Capturing
-      // on the map itself would divert the synthesized click from that card.
       if (e.target instanceof Element) e.target.setPointerCapture(e.pointerId);
     }, opts);
 
@@ -445,7 +552,6 @@ export class FlowMapView {
       if (compact && !wasCompact && first) {
         center(first);
       } else if (compact && (dx || dy)) {
-        // Keep the current world point near the center across rotation or browser chrome changes.
         this.panX += dx / 2;
         this.panY += dy / 2;
         this.updateTransform();
@@ -455,6 +561,7 @@ export class FlowMapView {
   }
 
   public destroy(): void {
+    this.emitState();
     this.viewportEvents?.abort();
     this.viewportResize?.disconnect();
     this.viewportEvents = null;

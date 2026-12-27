@@ -141,9 +141,21 @@
     overflow-wrap: anywhere;
   }
 
+  .hub-dock-wrap {
+    padding: 0;
+    width: 100%;
+    flex-shrink: 0;
+  }
+
   .hub-dock {
+    display: grid;
+    width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
+  }
+
+  .hub-dock-sep {
+    display: none;
   }
 
   .dock-btn {
@@ -363,10 +375,15 @@
 
   .vn-choice-btn {
     display: grid;
-    grid-template-columns: 7px minmax(0, 1fr) 7px;
-    gap: 4px 8px;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 4px 10px;
     min-height: 48px;
-    padding: 10px 16px;
+    padding: 10px 14px;
+    align-items: center;
+  }
+
+  .vn-choice-idx {
+    grid-row: 1 / span 2;
   }
 
   .vn-choice-btn__text,
@@ -382,15 +399,7 @@
 
   .vn-choice-btn__tags {
     grid-row: 2;
-    justify-content: center;
-  }
-
-  .vn-choice-diamond {
-    grid-row: 1 / span 2;
-  }
-
-  .vn-choice-diamond.is-right {
-    grid-column: 3;
+    justify-content: flex-start;
   }
 
   /* Keep dialogs within the usable viewport; long content scrolls rather than hiding actions. */
@@ -534,7 +543,12 @@
   }
 
   .hub-dock {
+    display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .hub-dock-sep {
+    display: none;
   }
 
   .flow-topbar {
