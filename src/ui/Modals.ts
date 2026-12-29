@@ -17,7 +17,7 @@ export function showInventoryModal(
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card wide-modal">
         <div class="modal-header">
-          <h3>活动背包与解锁道具 (${ownedCount} / ${manifest.items.length})</h3>
+          <h3>背包道具 (${ownedCount} / ${manifest.items.length})</h3>
           <button class="btn-ghost" id="modal-close-btn">✕</button>
         </div>
         <div class="items-grid">
@@ -80,7 +80,7 @@ export function showAlbumModal(
             </div>
             <div class="album-grid">
               ${manifest.album
-                .map((entry) => {
+                .map((entry, index) => {
                   const unlocked =
                     store.state.unlockedAlbums.includes(entry.id) ||
                     store.state.unlockedNodes.length >= manifest.nodes.length;
@@ -91,7 +91,7 @@ export function showAlbumModal(
                           ? `<img src="${assetUrl(entry.imagePath)}" alt="${entry.imageKey}" loading="lazy" />`
                           : ''
                       }
-                      <div class="album-tile__caption">${entry.imageKey}</div>
+                      <div class="album-tile__caption">${unlocked ? '回忆' : '未解锁'} · ${String(index+1).padStart(2,'0')}</div>
                     </div>
                   `;
                 })
@@ -112,7 +112,7 @@ export function showAlbumModal(
         tile.addEventListener('click', () => {
           const entry = manifest.album.find((a) => a.id === Number(tile.dataset.id));
           if (!entry?.imagePath || !lb) return;
-          lb.innerHTML = `<img src="${assetUrl(entry.imagePath)}" alt="${entry.imageKey}" /><span>${entry.imageKey} · 点击关闭</span>`;
+          lb.innerHTML = `<img src="${assetUrl(entry.imagePath)}" alt="${entry.imageKey}" /><span>回忆 ${manifest.album.indexOf(entry)+1} · 点击关闭</span>`;
           lb.hidden = false;
         });
       });
@@ -218,18 +218,24 @@ export function showMissionTutorialModal(
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card wide-modal">
         <div class="modal-header">
-          <h3>进度奖励 (${ratio}%) 与活动教程</h3>
+          <h3>剧情进度与活动教程</h3>
           <button class="btn-ghost" id="modal-close-btn">✕</button>
         </div>
         <div class="mission-section">
-          <h4>剧情达成率奖励 (21 档)</h4>
+          <div class="mission-summary">
+            <strong>${ratio}%</strong>
+            <div><b>已达成 ${manifest.rewards.filter(r => ratio >= r.ratio).length} / ${manifest.rewards.length} 档</b>
+              <progress value="${ratio}" max="100" aria-label="剧情完成度"></progress>
+              <small>${manifest.rewards.some(r => r.ratio > ratio) ? '下一档 ' + manifest.rewards.find(r => r.ratio > ratio)!.ratio + '%' : '全部达成'}</small>
+            </div>
+          </div>
           <div class="rewards-row">
             ${manifest.rewards
               .map(
                 (r) => `
               <div class="reward-chip ${ratio >= r.ratio ? 'is-reached' : ''}">
                 <div class="reward-chip__pct">${r.ratio}%</div>
-                <div class="reward-chip__id">Reward #${r.rewardId}</div>
+                <div class="reward-chip__id">${ratio >= r.ratio ? '已达成' : '未达成'}</div>
               </div>
             `,
               )
@@ -237,25 +243,41 @@ export function showMissionTutorialModal(
           </div>
         </div>
         <div class="mission-section">
-          <h4>活动引导教程 (5 项)</h4>
+          <h4>活动教程 · ${manifest.tutorials.length}</h4>
           <div class="tutorial-list">
             ${manifest.tutorials
               .map(
                 (t) => `
-              <div class="tutorial-card">
+              <button type="button" class="tutorial-card" data-step="${t.position}">
                 ${t.imagePath ? `<img src="${assetUrl(t.imagePath)}" alt="" loading="lazy" />` : ''}
                 <div class="tutorial-card__title">${t.position}. ${lang === 'ja' ? t.titleJa : t.titleZh}</div>
-              </div>
+              </button>
             `,
               )
               .join('')}
           </div>
         </div>
+        <dialog class="guide-preview"><button type="button" aria-label="关闭教程">×</button><img alt=""><p></p></dialog>
       </div>
     </div>
   `;
   host.hidden = false;
   bindClose(host, undefined, audio);
+  const preview = host.querySelector<HTMLDialogElement>('.guide-preview')!;
+  preview.querySelector('button')!.onclick = () => preview.close();
+  host.querySelectorAll<HTMLButtonElement>('.tutorial-card').forEach(card => {
+    card.onclick = () => {
+      const img = card.querySelector('img');
+      if (!img) return;
+      preview.querySelector('img')!.src = img.src;
+      preview.querySelector('p')!.textContent =
+        card.querySelector('.tutorial-card__title')?.textContent?.trim() || card.innerText.trim();
+      preview.showModal();
+    };
+  });
+  preview.addEventListener('click', (e) => {
+    if (e.target === preview) preview.close();
+  });
 }
 
 export function showSupplementalModal(
@@ -437,7 +459,7 @@ export function showSupplementalModal(
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card wide-modal">
         <div class="modal-header">
-          <h3>BlaBla 手机聊天 (${chats.length}) 与附加小剧场 (${events.length})</h3>
+          <h3>聊天与剧场</h3>
           <button class="btn-ghost" id="modal-close-btn">✕</button>
         </div>
         <div class="supp-layout">
@@ -449,7 +471,7 @@ export function showSupplementalModal(
                   `<button class="supp-nav-btn ${c.groupKey === activeKey ? 'is-active' : ''}" data-key="${c.groupKey}"><span>${getFriendlyTitle(c.groupKey, false)}</span><span class="supp-nav-count">${c.lineCount}</span></button>`,
               )
               .join('')}
-            <div class="supp-group-title">附加事件文件</div>
+            <div class="supp-group-title">小剧场</div>
             ${events
               .map(
                 (c) =>
@@ -499,7 +521,7 @@ export function showSettingsJukeboxModal(
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card wide-modal">
         <div class="modal-header">
-          <h3>设置与活动点唱机 (53 首 BGM)</h3>
+          <h3>设置与点唱机 · ${bgmEntries.length} 首</h3>
           <button class="btn-ghost" id="modal-close-btn">✕</button>
         </div>
         <div class="settings-jukebox-layout">
@@ -550,7 +572,11 @@ export function showSettingsJukeboxModal(
                   ([key, info]) => `
                 <button class="jukebox-track" data-bgm="${key}">
                   <span>▶ ${info.title}</span>
-                  <span class="jukebox-track__key">${key}</span>
+                  <span class="jukebox-track__key">${
+                    typeof info.seconds === 'number'
+                      ? `${Math.floor(info.seconds / 60)}:${String(Math.floor(info.seconds % 60)).padStart(2, '0')}`
+                      : ''
+                  }</span>
                 </button>
               `,
                 )
@@ -591,6 +617,18 @@ export function showSettingsJukeboxModal(
 
   host.querySelectorAll('#set-nick, #set-lang, #set-bgm, #set-sfx, #set-voice').forEach((el) => {
     el.addEventListener('change', () => void saveSettings());
+  });
+  // 拖动音量滑块时实时更新百分比文字，松手后仍走 change 保存。
+  const volumeLabels: Record<string, string> = {
+    'set-bgm': 'BGM 音量',
+    'set-sfx': '音效音量',
+    'set-voice': '语音音量',
+  };
+  host.querySelectorAll<HTMLInputElement>('#set-bgm, #set-sfx, #set-voice').forEach((el) => {
+    el.addEventListener('input', () => {
+      const label = el.previousElementSibling;
+      if (label) label.textContent = `${volumeLabels[el.id]} (${Math.round(Number(el.value) * 100)}%)`;
+    });
   });
 
   host.querySelector('#set-export-save')?.addEventListener('click', () => {
@@ -664,11 +702,21 @@ export function showSettingsJukeboxModal(
     }
   });
 
-  host.querySelector('#jukebox-stop-btn')?.addEventListener('click', () => audio.stopBgm());
+  const clearPlayingMark = () => {
+    host.querySelectorAll('.jukebox-track.is-playing').forEach((el) => el.classList.remove('is-playing'));
+  };
+  host.querySelector('#jukebox-stop-btn')?.addEventListener('click', () => {
+    audio.stopBgm();
+    clearPlayingMark();
+  });
   host.querySelectorAll<HTMLButtonElement>('.jukebox-track').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.dataset.bgm;
-      if (key) audio.playExplicitBgm(key);
+      if (key) {
+        audio.playExplicitBgm(key);
+        clearPlayingMark();
+        btn.classList.add('is-playing');
+      }
     });
   });
 
@@ -810,7 +858,18 @@ function bindClose(
   activeModalUnsubscribes.get(host)?.();
 
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    // 优先交由上层确认框、原生教程大图预览或图鉴灯箱处理，避免连带关闭父弹窗。
+    if (document.querySelector('.nikke-dialog-layer')) return;
+    if (host.querySelector('dialog[open]')) return;
+    const lightbox = host.querySelector<HTMLElement>('#album-lightbox:not([hidden])');
+    if (lightbox) {
+      e.preventDefault();
+      lightbox.hidden = true;
+      audio?.playUiSfx('uis_back', { gain: 0.65 });
+      return;
+    }
+    close();
   };
   const detachListener = () => {
     window.removeEventListener('keydown', onKey);

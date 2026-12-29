@@ -280,12 +280,23 @@ export class StageRenderer {
   public async renderLine(line: SceneLine): Promise<void> {
     const token = ++this.renderToken;
 
+    // 只预热当前台词需要的角色。复用加载器的进行中请求，保留原来的舞台挂载顺序。
+    if (!window.nikkeHost && !(line.sameStemCg && this.manifest.cg[line.sameStemCg])) {
+      for (const actor of line.actors) {
+        const model = this.manifest.spine[actor.asset];
+        if (model && !this.activeActors.has(`${actor.asset}#${actor.position}`)) {
+          void loadSpineData(`char:${actor.asset}`, model.skeletonPath, model.atlasPath, model.texturePaths)
+            .catch(() => { /* 正式挂载时重试。 */ });
+        }
+      }
+    }
+
     // 1. 背景加载与切换
     if (line.backgroundPath && line.backgroundPath !== this.currentBgPath) {
-      this.currentBgPath = line.backgroundPath;
       try {
         const tex = await loadBackgroundTexture(line.backgroundPath);
         if (token !== this.renderToken) return;
+        this.currentBgPath = line.backgroundPath;
         this.bgSprite.texture = tex;
         this.fitBackgroundSprite();
       } catch {

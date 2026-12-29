@@ -38,6 +38,15 @@ export function loadSpineData(
     const skelUrl = assetUrl(skeletonPath);
     const atlasBaseDir = atlasPath.includes('/') ? atlasPath.slice(0, atlasPath.lastIndexOf('/') + 1) : '';
 
+    // 仅预取清单已明确列出的纹理页。实际使用的页仍由图集决定。
+    const pending = new Map<string, Promise<HTMLImageElement>>();
+    if (!window.nikkeHost) {
+      for (const path of new Set(texturePaths)) {
+        const image = loadImageElement(assetUrl(path));
+        pending.set(path, image);
+        void image.catch(() => pending.delete(path));
+      }
+    }
     const [atlasResp, skelResp] = await Promise.all([fetch(atlasUrl), fetch(skelUrl)]);
     if (!atlasResp.ok) throw new Error(`Atlas 加载失败 (${atlasResp.status}): ${atlasUrl}`);
     if (!skelResp.ok) throw new Error(`Skel 加载失败 (${skelResp.status}): ${skelUrl}`);
@@ -68,7 +77,7 @@ export function loadSpineData(
         const matchedPath =
           texturePaths.find((tp) => tp.endsWith('/' + pageName) || tp === pageName) ||
           `${atlasBaseDir}${pageName}`;
-        const img = await loadImageElement(assetUrl(matchedPath));
+        const img = await (pending.get(matchedPath) ?? loadImageElement(assetUrl(matchedPath)));
         const baseTex = BaseTexture.from(img, { alphaMode });
         baseTextures.set(pageName, baseTex);
       }),
@@ -117,5 +126,8 @@ export function loadBackgroundTexture(relPath: string): Promise<Texture> {
 
   const task = loadImageElement(assetUrl(relPath)).then((img) => Texture.from(img));
   bgTextureCache.set(relPath, task);
+  void task.catch(() => {
+    if (bgTextureCache.get(relPath) === task) bgTextureCache.delete(relPath);
+  });
   return task;
 }

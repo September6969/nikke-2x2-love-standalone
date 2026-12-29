@@ -15,8 +15,8 @@ async function bootstrap(): Promise<void> {
   root.innerHTML = `<div class="boot-screen">正在载入 2×2 LOVE 离线档案与 Spine 4.1 引擎...</div>`;
 
   try {
-    await initializePlatform();
-    const resp = await fetch(dataUrl('manifest.json'));
+    // 两份索引彼此独立，等待两者完成后再创建播放器。
+    const [, resp] = await Promise.all([initializePlatform(), fetch(dataUrl('manifest.json'))]);
     if (!resp.ok) {
       throw new Error(`无法加载 manifest.json (${resp.status})，请先运行 tools/compile_data.py`);
     }

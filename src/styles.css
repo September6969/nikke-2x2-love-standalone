@@ -1904,7 +1904,7 @@ dialog.flow-scene-info { width:min(650px,95vw); padding:36px 42px; color:#a35c57
 .vn-screen .style-speech .vn-next-caret:after { content:'';position:absolute;right:calc(-52 * var(--u));bottom:calc(-64 * var(--u));width:calc(224 * var(--u));aspect-ratio:1;background:center/contain no-repeat url('../assets/arena-ui/img_dialogue_speech_deco.png'); }
 .vn-screen .vn-choice-list { width:min(880px,81.48vh,90vw); }
 .vn-screen .vn-choice-frame, .vn-screen .vn-choice-frame:hover { clip-path:none; padding:0; background:none;filter:none; }
-.vn-screen .vn-choice-frame .vn-choice-btn,.vn-screen .style-self .vn-text { background:none;clip-path:none; border:0; border-image:url('../assets/arena-ui/img_dialogue_choice_box.png') 62 60 60 62 fill / 38px; min-height:min(120px,11.11vh); text-align:center; padding:16px 36px; }
+.vn-screen .vn-choice-frame .vn-choice-btn,.vn-screen .style-self .vn-text { background:none;clip-path:none; border:0; border-image:url('../assets/arena-ui/img_dialogue_choice_box.png') 60 60 60 62 fill / 38px; min-height:min(120px,11.11vh); text-align:center; padding:16px 36px; }
 .vn-screen .style-self { width:min(880px,81.48vh,94vw);padding:0 0 10vh; }
 .vn-screen .style-self .vn-text { display:grid;place-content:center; }
 .vn-screen .style-self .vn-next-caret { display:none; }
@@ -2266,4 +2266,767 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
 @media (max-aspect-ratio: 3/4) {
   .hub-screen .hub-bg-cg { transform:translateY(-21%); }
   .hub-screen .hub-scrim { background:linear-gradient(#ffedf6aa,transparent 26%,transparent 58%,#ffe8f4 79%); }
+}
+
+/* ================= 下级弹窗与内部对话框：统一校园手账风格 ================= */
+/* 仅作用于 #hub-modal-host 与 .nikke-dialog-layer，保留剧情模式深色弹窗原样。 */
+#hub-modal-host .modal-backdrop,
+.nikke-dialog-layer {
+  background: rgba(54, 24, 42, 0.48);
+  backdrop-filter: blur(8px);
+}
+
+#hub-modal-host .modal-card,
+.nikke-dialog-layer .nikke-dialog-card {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 27px, #f5dde733 27px 28px),
+    #fffaf8;
+  color: #502e49;
+  border: 2px solid #ffffff;
+  border-radius: 22px;
+  clip-path: none;
+  box-shadow: 0 6px 0 #db9eb4, 0 20px 48px rgba(80, 32, 58, 0.32);
+  overflow: hidden;
+  scrollbar-color: #d8a6ba transparent;
+}
+
+#hub-modal-host .modal-card::before,
+.nikke-dialog-layer .nikke-dialog-card::before {
+  height: 4px;
+  background: linear-gradient(90deg, #fdad81, #e13d79, #f3a6c8);
+}
+
+#hub-modal-host .modal-header,
+.nikke-dialog-layer .modal-header {
+  border-bottom: 1.5px dashed #ebd0dc;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+#hub-modal-host .modal-header h3,
+.nikke-dialog-layer .modal-header h3 {
+  color: #502e49;
+  border-left: 4px solid #e13d79;
+  padding-left: 11px;
+  letter-spacing: 0.04em;
+  font-size: 18px;
+}
+
+#hub-modal-host .modal-header .modal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#hub-modal-host :is(.btn-ghost, .btn-outline, .btn-accent, .btn-danger, .flow-tab),
+.nikke-dialog-layer :is(.btn-ghost, .btn-outline, .btn-accent, .btn-danger) {
+  border-radius: 14px;
+  clip-path: none;
+  font-weight: 600;
+  transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), color 0.16s var(--ease-out), transform 0.12s var(--ease-out);
+}
+
+#hub-modal-host :is(button, input, select):focus-visible,
+.nikke-dialog-layer :is(button, input, select):focus-visible {
+  outline: 2.5px solid #962854;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+#hub-modal-host #modal-close-btn,
+.nikke-dialog-layer #nikke-dialog-x {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  clip-path: none;
+  background: #fdeef4;
+  border: 1.5px solid #f0cbd9;
+  color: #9e315d;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+#hub-modal-host #modal-close-btn:hover,
+.nikke-dialog-layer #nikke-dialog-x:hover {
+  background: #e13d79;
+  border-color: #e13d79;
+  color: #ffffff;
+}
+
+#hub-modal-host .btn-ghost,
+.nikke-dialog-layer .btn-ghost {
+  background: #fdf0f5;
+  border: 1.5px solid #efd0dd;
+  color: #7d3656;
+  padding: 6px 12px;
+}
+
+#hub-modal-host .btn-ghost:hover,
+.nikke-dialog-layer .btn-ghost:hover {
+  background: #fae0ea;
+  border-color: #e88fb0;
+  color: #502e49;
+}
+
+#hub-modal-host .btn-outline,
+.nikke-dialog-layer .btn-outline {
+  background: #ffffff;
+  border: 1.5px solid #e6c3d2;
+  color: #502e49;
+  padding: 7px 14px;
+  backdrop-filter: none;
+  box-shadow: 0 2px 0 #edd2de;
+}
+
+#hub-modal-host .btn-outline:hover,
+.nikke-dialog-layer .btn-outline:hover {
+  background: #fff1f6;
+  border-color: #e879a2;
+  box-shadow: 0 2px 0 #e6b2c7;
+}
+
+#hub-modal-host .btn-accent,
+.nikke-dialog-layer .btn-accent {
+  background: linear-gradient(115deg, #de4278, #c52965);
+  border: 1.5px solid #ffffff;
+  color: #ffffff;
+  padding: 8px 18px;
+  box-shadow: 0 3px 0 #9f295a;
+}
+
+#hub-modal-host .btn-accent:hover,
+.nikke-dialog-layer .btn-accent:hover {
+  filter: brightness(1.05);
+}
+
+#hub-modal-host .btn-danger,
+.nikke-dialog-layer .btn-danger {
+  background: #fff0f2;
+  border: 1.5px solid #eb99ab;
+  color: #a82040;
+  padding: 7px 14px;
+  box-shadow: 0 2px 0 #f0c2cc;
+}
+
+#hub-modal-host .btn-danger:hover,
+.nikke-dialog-layer .btn-danger:hover {
+  background: #d9385a;
+  border-color: #d9385a;
+  color: #ffffff;
+}
+
+#hub-modal-host .flow-tab {
+  background: #ffffff;
+  border: 1.5px solid #e8c7d5;
+  color: #765a71;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+#hub-modal-host .flow-tab:hover {
+  background: #fff1f6;
+  color: #502e49;
+  border-color: #f095b6;
+}
+
+#hub-modal-host .flow-tab.is-active {
+  background: linear-gradient(115deg, #de4278, #c52965);
+  border-color: #de4278;
+  color: #ffffff;
+  box-shadow: 0 3px 0 #a32d60;
+}
+
+/* 内部确认与提示对话框 */
+.nikke-dialog-layer .nikke-dialog-msg {
+  color: #502e49;
+}
+
+.nikke-dialog-layer .finish-chip {
+  background: #fff0f5;
+  border: 1.5px solid #ebc3d3;
+  color: #502e49;
+  border-radius: 10px;
+}
+
+.nikke-dialog-layer .finish-chip.is-missing-chip {
+  background: #ffe8ee;
+  border-color: #e57e9b;
+  color: #9e2144;
+}
+
+/* 定制浅色细滚动条 */
+#hub-modal-host * {
+  scrollbar-color: #dfaec2 transparent;
+}
+#hub-modal-host ::-webkit-scrollbar-thumb {
+  background: #dfaec2;
+}
+#hub-modal-host ::-webkit-scrollbar-thumb:hover {
+  background: #d46d96;
+}
+
+/* 背包道具 */
+#hub-modal-host .items-grid {
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  padding: 4px 2px 10px;
+}
+#hub-modal-host .item-tile {
+  background: #ffffff;
+  border: 1.5px solid #efd3df;
+  border-radius: 16px;
+  color: #502e49;
+  box-shadow: 0 3px 0 #f2dce5;
+}
+#hub-modal-host .item-tile.is-locked {
+  background: #f9f3f5;
+  opacity: 0.62;
+}
+#hub-modal-host .item-tile:not(.is-locked):hover {
+  border-color: #ff8db2;
+  background: #fff5f8;
+  transform: translateY(-2px);
+  box-shadow: 0 5px 12px rgba(177, 74, 114, 0.18);
+}
+#hub-modal-host .item-tile__name {
+  font-weight: 600;
+  color: #502e49;
+}
+#hub-modal-host .item-tile__sub {
+  color: #765a71;
+}
+
+/* 回忆图鉴、灯箱与动态 CG */
+#hub-modal-host .album-grid {
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  grid-auto-rows: max-content;
+  padding: 4px 2px 10px;
+}
+#hub-modal-host .album-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 112px;
+  border-radius: 14px;
+  border: 2px solid #ffffff;
+  background: #f3e4ea;
+  box-shadow: 0 3px 10px rgba(98, 40, 72, 0.14);
+}
+#hub-modal-host .album-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#hub-modal-host .album-tile:hover {
+  border-color: #e13d79;
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 8px 20px rgba(225, 61, 121, 0.28);
+}
+#hub-modal-host .album-tile__caption {
+  background: linear-gradient(transparent, rgba(72, 26, 48, 0.84));
+  color: #ffffff;
+  padding: 12px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+#hub-modal-host .album-lightbox {
+  background: rgba(54, 24, 42, 0.82);
+  backdrop-filter: blur(10px);
+  color: #fff5f9;
+  padding: 20px;
+}
+#hub-modal-host .album-lightbox img {
+  border: 3px solid #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 22px 60px rgba(25, 8, 18, 0.6);
+}
+#hub-modal-host .cg-viewer__canvas {
+  border-radius: 16px;
+  border: 2px solid #ecc6d6;
+  background: #1a121b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+#hub-modal-host .cg-viewer__sidebar {
+  background: #ffffff;
+  border: 1.5px solid #efd3df;
+  border-radius: 16px;
+  padding: 12px;
+}
+#hub-modal-host .cg-switcher {
+  flex-wrap: wrap;
+}
+#hub-modal-host .cg-voice-btn {
+  background: #fff7fa;
+  border: 1.5px solid #f0d3df;
+  border-radius: 12px;
+  color: #502e49;
+  padding: 9px 11px;
+}
+#hub-modal-host .cg-voice-btn:hover {
+  background: #ffedf4;
+  border-color: #e879a2;
+  color: #3f2039;
+}
+
+/* 剧情进度与活动教程 */
+#hub-modal-host .mission-section {
+  flex-shrink: 0;
+  margin-bottom: 16px;
+  min-height: 0;
+}
+#hub-modal-host .mission-section:last-of-type {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+#hub-modal-host .mission-section h4 {
+  color: #9f305d;
+  font-size: 14px;
+  margin: 0 0 10px;
+  letter-spacing: 0.03em;
+}
+#hub-modal-host .mission-summary {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  background: #ffffff;
+  border: 1.5px solid #efd0dd;
+  border-radius: 18px;
+  box-shadow: 0 3px 0 #f2dce5;
+}
+#hub-modal-host .mission-summary > strong {
+  font-size: 32px;
+  line-height: 1;
+  color: #e13d79;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#hub-modal-host .mission-summary > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#hub-modal-host .mission-summary b {
+  font-size: 14px;
+  color: #502e49;
+}
+#hub-modal-host .mission-summary small {
+  font-size: 12px;
+  color: #765a71;
+}
+#hub-modal-host .mission-summary progress {
+  width: 100%;
+  height: 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  border-radius: 99px;
+  overflow: hidden;
+  background: #f3dce6;
+}
+#hub-modal-host .mission-summary progress::-webkit-progress-bar {
+  background: #f3dce6;
+  border-radius: 99px;
+}
+#hub-modal-host .mission-summary progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #fdad81, #ee548d);
+  border-radius: 99px;
+}
+#hub-modal-host .mission-summary progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #fdad81, #ee548d);
+  border-radius: 99px;
+}
+#hub-modal-host .rewards-row {
+  gap: 8px;
+}
+#hub-modal-host .reward-chip {
+  min-width: 74px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid #edd2de;
+  color: #765a71;
+  text-align: center;
+}
+#hub-modal-host .reward-chip__pct {
+  font-weight: 700;
+  font-size: 13px;
+  color: #502e49;
+  font-variant-numeric: tabular-nums;
+}
+#hub-modal-host .reward-chip__id {
+  font-size: 11px;
+  margin-top: 2px;
+}
+#hub-modal-host .reward-chip.is-reached {
+  background: linear-gradient(135deg, #fff0f5, #ffe3ee);
+  border-color: #e879a2;
+  color: #b4285f;
+  box-shadow: 0 2px 0 #f2c0d3;
+}
+#hub-modal-host .reward-chip.is-reached .reward-chip__pct {
+  color: #b4285f;
+}
+#hub-modal-host .tutorial-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  align-content: start;
+  grid-auto-rows: max-content;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  padding: 4px 2px 10px;
+}
+#hub-modal-host .tutorial-card {
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: #502e49;
+  background: #ffffff;
+  border: 1.5px solid #efd3df;
+  border-radius: 14px;
+  box-shadow: 0 3px 0 #f2dce5;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+#hub-modal-host .tutorial-card:hover {
+  border-color: #e13d79;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(177, 74, 114, 0.2);
+}
+#hub-modal-host .tutorial-card__title {
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+#hub-modal-host dialog.guide-preview {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(860px, 92vw);
+  max-height: 90vh;
+  padding: 18px 20px 16px;
+  border: 2px solid #ffffff;
+  border-radius: 22px;
+  background: #fffaf8;
+  color: #502e49;
+  box-shadow: 0 6px 0 #db9eb4, 0 24px 64px rgba(54, 24, 42, 0.45);
+}
+#hub-modal-host dialog.guide-preview[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+#hub-modal-host dialog.guide-preview::backdrop {
+  background: rgba(54, 24, 42, 0.62);
+  backdrop-filter: blur(8px);
+}
+#hub-modal-host dialog.guide-preview > button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid #f0cbd9;
+  background: #fdeef4;
+  color: #9e315d;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#hub-modal-host dialog.guide-preview > button:hover {
+  background: #e13d79;
+  border-color: #e13d79;
+  color: #ffffff;
+}
+#hub-modal-host dialog.guide-preview img {
+  max-width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: 14px;
+  border: 1.5px solid #efd3df;
+  background: #ffffff;
+}
+#hub-modal-host dialog.guide-preview p {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #502e49;
+  text-align: center;
+}
+
+/* 聊天与剧场（保留 BlaBla 橙白识别度） */
+#hub-modal-host .supp-sidebar {
+  background: #fff4f8;
+  border: 1.5px solid #f0d3df;
+  border-radius: 16px;
+  padding: 10px;
+}
+#hub-modal-host .supp-group-title {
+  color: #a43462;
+  font-weight: 700;
+  padding: 4px 6px 2px;
+}
+#hub-modal-host .supp-nav-btn {
+  background: #ffffff;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  color: #502e49;
+  padding: 8px 10px;
+}
+#hub-modal-host .supp-nav-btn:hover {
+  background: #ffedf4;
+  border-color: #f3b1c9;
+}
+#hub-modal-host .supp-nav-btn.is-active {
+  background: linear-gradient(115deg, #de4278, #c52965);
+  border-color: #de4278;
+  color: #ffffff;
+}
+#hub-modal-host .supp-nav-btn.is-active .supp-nav-count {
+  color: #ffe6f0;
+}
+#hub-modal-host .supp-nav-count {
+  color: #8c6a82;
+}
+#hub-modal-host .supp-content {
+  background: #ffffff;
+  border: 1.5px solid #efd3df;
+  border-radius: 16px;
+  color: #502e49;
+}
+#hub-modal-host .supp-line {
+  background: #fff7fa;
+  border: 1px solid #f3dce6;
+  border-radius: 12px;
+}
+#hub-modal-host .supp-line.is-chat {
+  border-left: 3px solid #e13d79;
+}
+#hub-modal-host .supp-line__speaker {
+  color: #b4285f;
+  font-weight: 700;
+}
+#hub-modal-host .supp-line__text {
+  color: #502e49;
+}
+#hub-modal-host .blabla-phone {
+  border-radius: 16px;
+  border: 1.5px solid #e8d2dc;
+  box-shadow: 0 8px 24px rgba(80, 32, 58, 0.14);
+}
+#hub-modal-host .blabla-mode-btn {
+  border-radius: 10px;
+  clip-path: none;
+}
+
+/* 设置与点唱机 */
+#hub-modal-host .settings-panel,
+#hub-modal-host .jukebox-panel {
+  background: #ffffff;
+  border: 1.5px solid #efd3df;
+  border-radius: 18px;
+  padding: 16px;
+  color: #502e49;
+  min-height: 0;
+}
+#hub-modal-host .settings-panel h4,
+#hub-modal-host .jukebox-panel h4 {
+  margin: 0 0 6px;
+  color: #9f305d;
+  font-size: 15px;
+}
+#hub-modal-host .settings-panel .setting-row {
+  border-bottom: 1px dashed #f0d7e2;
+  color: #502e49;
+  font-weight: 500;
+  padding: 8px 0;
+}
+#hub-modal-host .setting-row input[type='text'],
+#hub-modal-host .setting-row select {
+  background: #fff8fb;
+  border: 1.5px solid #dfb9ca;
+  border-radius: 10px;
+  color: #502e49;
+  padding: 6px 10px;
+  min-width: 140px;
+}
+#hub-modal-host .setting-row input[type='text']:focus,
+#hub-modal-host .setting-row select:focus {
+  border-color: #e13d79;
+  background: #ffffff;
+}
+#hub-modal-host .setting-row input[type='range'] {
+  accent-color: #e13d79;
+}
+#hub-modal-host .settings-danger {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+}
+#hub-modal-host .jukebox-header img {
+  border: 2px solid #f2cedc;
+  border-radius: 12px;
+}
+#hub-modal-host .jukebox-track {
+  background: #fff7fa;
+  border: 1.5px solid #f3dce6;
+  border-radius: 12px;
+  color: #502e49;
+  padding: 9px 12px;
+  align-items: center;
+}
+#hub-modal-host .jukebox-track:hover {
+  background: #ffebf3;
+  border-color: #ef8fb3;
+}
+#hub-modal-host .jukebox-track.is-playing {
+  background: linear-gradient(115deg, #de4278, #c52965);
+  border-color: #de4278;
+  color: #ffffff;
+}
+#hub-modal-host .jukebox-track.is-playing .jukebox-track__key {
+  color: #ffe6f0;
+}
+#hub-modal-host .jukebox-track__key {
+  color: #8c6a82;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* 移动端下级弹窗适配 */
+@media (max-width: 820px) {
+  #hub-modal-host .wide-modal {
+    width: calc(100vw - 16px);
+    height: auto;
+    max-height: min(88vh, 88dvh);
+    padding: 16px 14px;
+    border-radius: 18px;
+    overflow-y: auto;
+  }
+  #hub-modal-host .modal-header {
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+  }
+  #hub-modal-host .modal-header h3 {
+    font-size: 16px;
+  }
+  #hub-modal-host .mission-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  #hub-modal-host .mission-summary > strong {
+    font-size: 26px;
+  }
+  #hub-modal-host .mission-summary > div {
+    width: 100%;
+  }
+  #hub-modal-host .mission-section:last-of-type {
+    flex: 0 0 auto;
+  }
+  #hub-modal-host .tutorial-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-y: visible;
+  }
+  #hub-modal-host .items-grid {
+    flex: 0 0 auto;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 8px;
+    overflow-y: visible;
+  }
+  #hub-modal-host .album-grid {
+    flex: 0 0 auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    overflow-y: visible;
+  }
+  #hub-modal-host .album-tile {
+    min-height: 96px;
+  }
+  #hub-modal-host .cg-viewer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    overflow-y: visible;
+  }
+  #hub-modal-host .cg-viewer__canvas {
+    min-height: 240px;
+  }
+  #hub-modal-host .settings-jukebox-layout,
+  #hub-modal-host .supp-layout {
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    overflow-y: visible;
+  }
+  #hub-modal-host .settings-panel,
+  #hub-modal-host .jukebox-panel {
+    overflow: visible;
+  }
+  #hub-modal-host .jukebox-list {
+    max-height: 280px;
+  }
+  #hub-modal-host .supp-sidebar {
+    max-height: 150px;
+  }
+  #hub-modal-host .supp-content.is-blabla-wrap {
+    height: 420px;
+    min-height: 360px;
+  }
+  #hub-modal-host .blabla-topbar {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  #hub-modal-host .blabla-topbar__brand {
+    min-width: 0;
+  }
+  #hub-modal-host .blabla-peer-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+  }
+  #hub-modal-host .blabla-chapter-tag {
+    display: none;
+  }
+  #hub-modal-host .blabla-mode-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  #hub-modal-host .setting-row input[type='text'],
+  #hub-modal-host .setting-row select {
+    min-width: 0;
+    max-width: 56%;
+  }
+  #hub-modal-host dialog.guide-preview {
+    width: calc(100vw - 20px);
+    padding: 14px 12px 12px;
+  }
+  .nikke-dialog-layer {
+    padding: 14px;
+  }
+  .nikke-dialog-layer .nikke-dialog-card {
+    padding: 18px 18px 16px;
+  }
 }
