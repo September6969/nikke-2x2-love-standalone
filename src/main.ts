@@ -1,11 +1,11 @@
 import './styles.css';
-import './mobile.css';
 import { AudioController } from './core/audio';
-import { dataUrl } from './core/content';
+import { dataUrl, initializePlatform } from './platform';
 import { ProgressStore } from './core/store';
 import type { GameManifest } from './types';
-import { FlowMapView, type FlowViewState } from './ui/FlowMapView';
+import { FlowMapView } from './ui/FlowMapView';
 import { HubView } from './ui/HubView';
+import { showNoticeDialog } from './ui/Modals';
 import { VNPlayerView } from './ui/VNPlayerView';
 
 async function bootstrap(): Promise<void> {
@@ -15,6 +15,7 @@ async function bootstrap(): Promise<void> {
   root.innerHTML = `<div class="boot-screen">正在载入 2×2 LOVE 离线档案与 Spine 4.1 引擎...</div>`;
 
   try {
+    await initializePlatform();
     const resp = await fetch(dataUrl('manifest.json'));
     if (!resp.ok) {
       throw new Error(`无法加载 manifest.json (${resp.status})，请先运行 tools/compile_data.py`);
@@ -24,17 +25,11 @@ async function bootstrap(): Promise<void> {
     await store.load();
 
     const audio = new AudioController(manifest, store.state.settings);
+    if (!window.nikkeHost) {
+      root.addEventListener('click', () => audio.unlockPlayback(), { capture: true, once: true });
+    }
 
     let activeView: { destroy?: () => void } | null = null;
-    // 跨视图保留流程图所在篇章、缩放与平移位置，避免从剧情返回时总是跳回序章
-    let savedFlowState: FlowViewState = {
-      tab: 'part1',
-      scale: 0.85,
-      panX: 48,
-      panY: 48,
-      needsCenterY: true,
-      lastGroupKey: null,
-    };
 
     const mountHub = () => {
       activeView?.destroy?.();
@@ -48,25 +43,15 @@ async function bootstrap(): Promise<void> {
       );
     };
 
-    const mountFlow = (focusGroupKey?: string | null) => {
+    const mountFlow = () => {
       activeView?.destroy?.();
-      if (focusGroupKey) {
-        savedFlowState.lastGroupKey = focusGroupKey;
-      }
       activeView = new FlowMapView(
         root,
         manifest,
         store,
         audio,
-        (groupKey) => {
-          savedFlowState.lastGroupKey = groupKey;
-          void mountPlayer(groupKey, 0, []);
-        },
+        (groupKey) => void mountPlayer(groupKey, 0, []),
         () => mountHub(),
-        savedFlowState,
-        (next) => {
-          savedFlowState = next;
-        },
       );
     };
 
@@ -81,20 +66,22 @@ async function bootstrap(): Promise<void> {
       }> = [],
     ) => {
       activeView?.destroy?.();
-      savedFlowState.lastGroupKey = groupKey;
       const player = new VNPlayerView(
         root,
         manifest,
         store,
         audio,
-        () => mountFlow(groupKey),
-        (nextKey, nextIdx) => {
-          savedFlowState.lastGroupKey = nextKey;
-          void mountPlayer(nextKey, nextIdx ?? 0, []);
-        },
+        () => mountFlow(),
+        (nextKey, nextIdx) => void mountPlayer(nextKey, nextIdx ?? 0, []),
       );
       activeView = player;
-      await player.openScene(groupKey, initialLineIndex, pendingEdges);
+      try {
+        await player.openScene(groupKey, initialLineIndex, pendingEdges);
+      } catch (error) {
+        if (activeView !== player) return;
+        mountFlow();
+        await showNoticeDialog({ title: '无法打开剧情', message: String(error), audio });
+      }
     };
 
     mountHub();
@@ -102,10 +89,9 @@ async function bootstrap(): Promise<void> {
     root.innerHTML = `
       <div class="boot-error">
         <h2>启动失败</h2>
-        <pre></pre>
+        <pre>${String(err)}</pre>
       </div>
     `;
-    root.querySelector('pre')!.textContent = String(err);
   }
 }
 

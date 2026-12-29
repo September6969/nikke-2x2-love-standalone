@@ -1,3 +1,22 @@
+## Web V2 构建
+
+生产基线为标签 `web-v2-d5dd5501`，对应 Pages 部署 `d5dd5501`。需要 Python 3.11+、Node.js 22+ 和本地资源。Git 不含原始音画、私有 UI 绑定、玩家存档或发行包。
+
+在已有 V2 资源的机器上运行以下命令。配置仅需执行一次，写入用户目录 `.config/nikke-2x2-love/v2-root.txt`。也可设置环境变量 `NIKKE_V2_ROOT` 临时指定目录。
+
+```powershell
+python tools/web_v2.py configure 'E:\Nikke Archive\workspace\publish-staging\rc-prism-final-v2'
+npm.cmd ci --ignore-scripts
+npm.cmd run build:browser
+npm.cmd run typecheck
+npm.cmd run test:v2
+npm.cmd run preview:browser
+```
+
+输出目录为 `dist-web`。本地输入目录应包含 `assets/arena-ui/`、`src/ui/` 下的 choiceMotion.json、choiceEntryMotion.json、flowLayout.json、uvShaderSource.ts，以及已校验的 `2x2-love-v2-web.zip`。移动到其他机器时保留上述结构并重新配置。准备步骤只填充缺失文件。切换资源版本时使用干净检出，避免沿用旧输入。桌面开发另需完整 assets 和 Electron 安装脚本。
+
+在生产基线标签执行 `npm run verify:v2` 会将源码构建的入口、脚本、样式和全部静态文件逐一对比发布包。打包脚本复用包中已转码媒体、已编译剧情及部署配置，避免重复转码。修改剧情或媒体需同步更新发行输入和校验值。不要把整个工作区上传为站点。
+
 # NIKKE 2×2 LOVE — 本地离线独立复刻版
 
 基于 **Electron + PixiJS v7 + `@pixi-spine/all-4.1` (Spine 4.1.20)** 构建的《胜利女神：妮姬（GODDESS OF VICTORY: NIKKE）》活动剧情 **《2×2 LOVE》** Windows 本地离线独立运行版。

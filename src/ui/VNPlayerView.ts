@@ -1,5 +1,11 @@
-import { AudioController, assetUrl, dataUrl } from '../core/audio';
-import { ProgressStore, formatDisplayText } from '../core/store';
+import speakerColors from '../../assets/arena-ui/speakerColors.json';
+import prefab from '../../assets/arena-ui/prefab.json';
+import motion from './choiceMotion.json';
+import choiceEntry from './choiceEntryMotion.json';
+import { AudioController } from '../core/audio';
+import { assetUrl, loadScene } from '../platform';
+import { ProgressStore, escapeHtml, formatDisplayText } from '../core/store';
+import { canAdvanceNow, selectStepFlowEdges } from '../core/flowLogic';
 import { StageRenderer } from '../stage/StageRenderer';
 import type { CompiledScene, GameManifest, MenuOption, SceneLine } from '../types';
 import { showNoticeDialog } from './Modals';
@@ -26,6 +32,7 @@ export class VNPlayerView {
 
   private scene: CompiledScene | null = null;
   private lineIndex = 0;
+  private sceneRequest = 0;
   private stage: StageRenderer | null = null;
   private lineKeyToIndex = new Map<string, number>();
 
@@ -37,16 +44,21 @@ export class VNPlayerView {
   }> = [];
 
   private logs: LogEntry[] = [];
-  private sessionGainedItems = new Set<number>();
   private isAuto = false;
   private isSkip = false;
-  private isCtrlSkipping = false;
   private isUiHidden = false;
+  private isLogOpen = false;
   private autoTimer: number | null = null;
   private skipTimer: number | null = null;
   private typewriterTimer: number | null = null;
-  private isTyping = false;
+  private typing = false;
+  private get isTyping(): boolean { return this.typing; }
+  private set isTyping(value: boolean) {
+    this.typing = value;
+    this.dialogueBoxEl?.classList.toggle('is-typing', value);
+  }
   private fullText = '';
+  private finishing = false;
 
   private stageHostEl: HTMLElement | null = null;
   private textEl: HTMLElement | null = null;
@@ -77,50 +89,50 @@ export class VNPlayerView {
     pendingEdges: VNPlayerView['pendingFlowEdges'] = [],
   ): Promise<void> {
     this.clearTimers();
-    this.audio.stopVoice();
-    this.pendingFlowEdges = [...pendingEdges];
+    this.audio.stopAllSceneAudio();
+    this.pendingFlowEdges = pendingEdges.map((e) => structuredClone(e));
     this.logs = [];
-    this.sessionGainedItems.clear();
-    this.isCtrlSkipping = false;
+    this.finishing = false;
+    this.isAuto = false;
+    this.isSkip = false;
+    this.isUiHidden = false;
+    this.isLogOpen = false;
 
-    const resp = await fetch(dataUrl(`scenes/${groupKey}.json`));
-    if (!resp.ok) {
-      throw new Error(`无法加载场景文件: ${groupKey}`);
-    }
-    this.scene = (await resp.json()) as CompiledScene;
+    const request = ++this.sceneRequest;
+    const scene = await loadScene(groupKey);
+    if (request !== this.sceneRequest) return;
+    this.scene = scene;
     this.lineKeyToIndex.clear();
     this.scene.lines.forEach((ln, idx) => this.lineKeyToIndex.set(ln.lineKey, idx));
     this.lineIndex = Math.max(0, Math.min(initialLineIndex, this.scene.lines.length - 1));
 
     this.buildShell();
+    // 从存档中间行恢复时，先重放该行之上的最后一个非 inherit BGM/Ambient 指令，避免音乐状态错误。
+    let lastBgm: { command: 'set' | 'stop'; key: string | null } | null = null;
+    let lastAmbient: { command: 'set' | 'stop'; key: string | null } | null = null;
+    for (let i = 0; i < this.lineIndex; i++) {
+      const prev = scene.lines[i];
+      if (prev.bgmCommand !== 'inherit') lastBgm = { command: prev.bgmCommand, key: prev.bgmKey };
+      if (prev.ambientCommand !== 'inherit') lastAmbient = { command: prev.ambientCommand, key: prev.ambientKey };
+    }
+    if (lastBgm) this.audio.applyBgm(lastBgm.command, lastBgm.key);
+    if (lastAmbient) this.audio.applyAmbient(lastAmbient.command, lastAmbient.key);
     await this.presentCurrentLine();
   }
 
   private buildShell(): void {
     const lang = this.store.state.settings.language;
-    const title = this.scene ? (lang === 'ja' ? this.scene.titleJa : this.scene.titleZh) : '';
-
     this.container.innerHTML = `
-      <div class="vn-screen" id="vn-screen">
-        <div class="vn-stage-host" id="vn-stage-host">
-          <div class="vn-actor-safe-frame" aria-hidden="true"></div>
-        </div>
+      <div class="vn-screen" id="vn-screen" lang="${lang}">
+        <div class="vn-stage-host" id="vn-stage-host"></div>
 
         <div class="vn-topbar" id="vn-topbar">
-          <div class="vn-topbar__left">
-            <button class="btn-ghost" id="vn-exit-btn">← 流程图</button>
-            <span class="vn-scene-title" id="vn-scene-title">${title}</span>
-            <span class="vn-line-counter" id="vn-line-counter"></span>
-          </div>
           <div class="vn-topbar__controls">
-            <button class="vn-ctrl-btn" id="vn-lang-btn">${lang === 'zh-CN' ? '简中' : '日本語'}</button>
-            <button class="vn-ctrl-btn" id="vn-auto-btn"><i class="vn-ctrl-dot" aria-hidden="true"></i>AUTO</button>
-            <button class="vn-ctrl-btn" id="vn-skip-btn"><i class="vn-ctrl-dot" aria-hidden="true"></i>SKIP</button>
-            <button class="vn-ctrl-btn" id="vn-log-btn">LOG</button>
-            <button class="vn-ctrl-btn" id="vn-save-btn">存/读档</button>
-            <button class="vn-ctrl-btn" id="vn-hide-btn" aria-label="隐藏界面">
-              <span class="vn-hide-full">隐藏</span><span class="vn-hide-compact">隐藏</span>
-            </button>
+            <button id="vn-hide-btn" aria-label="隐藏界面">HIDE</button>
+            <button id="vn-auto-btn" aria-label="自动播放">AUTO</button>
+            <button id="vn-log-btn" aria-label="对话历史">LOG</button>
+            <button id="vn-skip-btn" aria-label="快进">FAST</button>
+            <button id="vn-exit-btn" aria-label="返回流程图">CANCEL</button>
           </div>
         </div>
 
@@ -130,7 +142,7 @@ export class VNPlayerView {
           <div class="vn-dialogue-box" id="vn-dialogue-box">
             <div class="vn-speaker-badge" id="vn-speaker-badge"></div>
             <div class="vn-text" id="vn-text"></div>
-            <div class="vn-next-caret">▼</div>
+            <div class="vn-next-caret"></div>
           </div>
         </div>
 
@@ -138,6 +150,11 @@ export class VNPlayerView {
       </div>
     `;
 
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.container.querySelector('.vn-next-caret')?.animate(
+        prefab.arrow.map(([y]) => ({transform: `translateY(${-y}px)`})),
+        { duration: (prefab.arrow.length - 1) * 1000 / 60, iterations: Infinity });
+    }
     this.stageHostEl = this.container.querySelector('#vn-stage-host');
     this.textEl = this.container.querySelector('#vn-text');
     this.speakerEl = this.container.querySelector('#vn-speaker-badge');
@@ -150,13 +167,11 @@ export class VNPlayerView {
       this.stage = null;
     }
     if (this.stageHostEl) {
-      const guide = this.stageHostEl.querySelector<HTMLElement>('.vn-actor-safe-frame');
-      const toolbar = this.container.querySelector<HTMLElement>('#vn-topbar');
-      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio,
-        guide && toolbar ? { guide, toolbar } : undefined);
+      this.stage = new StageRenderer(this.stageHostEl, this.manifest, this.audio);
     }
 
     this.bindEvents();
+    this.updateLogButtonState();
   }
 
   private bindEvents(): void {
@@ -199,20 +214,6 @@ export class VNPlayerView {
       this.onExitToFlow();
     });
 
-    this.container.querySelector('#vn-lang-btn')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget as HTMLButtonElement;
-      btn.blur();
-      const next = this.store.state.settings.language === 'zh-CN' ? 'ja' : 'zh-CN';
-      this.store.state.settings.language = next;
-      await this.store.save();
-      btn.textContent = next === 'zh-CN' ? '简中' : '日本語';
-      if (this.scene) {
-        const titleEl = this.container.querySelector('#vn-scene-title');
-        if (titleEl) titleEl.textContent = next === 'ja' ? this.scene.titleJa : this.scene.titleZh;
-      }
-      this.refreshCurrentTextOnly();
-    });
-
     this.container.querySelector('#vn-auto-btn')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.toggleAuto();
@@ -227,31 +228,29 @@ export class VNPlayerView {
       (e.currentTarget as HTMLButtonElement).blur();
       this.openLogModal();
     });
-    this.container.querySelector('#vn-save-btn')?.addEventListener('click', (e) => {
-      (e.currentTarget as HTMLButtonElement).blur();
-      this.openSaveModal();
-    });
     this.container.querySelector('#vn-hide-btn')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.toggleHideUi(true);
     });
 
     window.addEventListener('keydown', this.handleKeyDown);
-    window.addEventListener('keyup', this.handleKeyUp);
+  }
+
+  private isMenuOpen(): boolean {
+    return !!this.menuLayerEl && !this.menuLayerEl.hidden;
   }
 
   private toggleAuto(): void {
+    // 选项菜单显示期间不进入 AUTO，避免选中态与推进计时器在选项上挂起。
+    if (this.finishing || this.isMenuOpen()) return;
     this.isAuto = !this.isAuto;
-    if (this.isAuto) {
-      this.isSkip = false;
-      this.isCtrlSkipping = false;
-    }
+    if (this.isAuto) this.isSkip = false;
     this.updateControlButtons();
     if (this.isAuto && !this.isTyping) this.scheduleAutoAdvance();
   }
 
   private toggleSkip(): void {
-    this.isCtrlSkipping = false;
+    if (this.finishing || this.isMenuOpen()) return;
     this.isSkip = !this.isSkip;
     if (this.isSkip) {
       this.enableSkip();
@@ -274,63 +273,72 @@ export class VNPlayerView {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (!this.scene) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector('.nikke-dialog-layer')) return;
     if (this.overlayLayerEl && !this.overlayLayerEl.hidden) {
       if (e.key === 'Escape') this.closeOverlay();
       return;
     }
+    // 选项显示期间保留原生按钮 Enter/Space 点击能力，不让全局快捷键吞掉焦点或推进剧情。
+    const menuOpen = !!this.menuLayerEl && !this.menuLayerEl.hidden;
+    if (menuOpen && (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight')) return;
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
       e.preventDefault();
+      if (e.repeat) return;
       // 清除按钮焦点避免空格键误触已点击按钮
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
       if (this.isUiHidden) {
         this.toggleHideUi(false);
-      } else if (!this.menuLayerEl || this.menuLayerEl.hidden) {
+      } else if (!menuOpen) {
         this.advance();
       }
     } else if (e.key === 'Control') {
-      if (!this.isSkip) {
-        this.isCtrlSkipping = true;
+      if (!this.isSkip && !menuOpen && !e.repeat) {
         this.enableSkip();
       }
     } else if (e.key === 'h' || e.key === 'H' || e.key === 'Escape') {
+      if (e.repeat) return;
       this.toggleHideUi(!this.isUiHidden);
     } else if (e.key === 'a' || e.key === 'A') {
-      this.toggleAuto();
+      if (!e.repeat) this.toggleAuto();
     } else if (e.key === 'l' || e.key === 'L') {
-      this.openLogModal();
+      if (!e.repeat) this.openLogModal();
+    } else if (e.key === 'F2') {
+      if (e.repeat) return;
+      const next = this.store.state.settings.language === 'zh-CN' ? 'ja' : 'zh-CN';
+      this.store.state.settings.language = next;
+      this.container.querySelector('#vn-screen')?.setAttribute('lang', next);
+      void this.store.save();
+      this.refreshCurrentTextOnly();
     } else if (e.key === 's' || e.key === 'S') {
-      this.openSaveModal();
-    }
-  };
-
-  private handleKeyUp = (e: KeyboardEvent): void => {
-    // 松开 Ctrl 自动停止按住快进，不影响手动开启的 SKIP 按钮
-    if (e.key === 'Control' && this.isCtrlSkipping) {
-      this.isCtrlSkipping = false;
-      this.isSkip = false;
-      if (this.skipTimer !== null) {
-        clearTimeout(this.skipTimer);
-        this.skipTimer = null;
-      }
-      this.updateControlButtons();
+      if (!e.repeat) this.openSaveModal();
     }
   };
 
   private toggleHideUi(hide: boolean): void {
     this.isUiHidden = hide;
-    this.container.querySelector('#vn-screen')?.classList.toggle('is-ui-hidden', hide);
     const top = this.container.querySelector('#vn-topbar') as HTMLElement | null;
     const box = this.container.querySelector('#vn-dialogue-wrap') as HTMLElement | null;
-    if (top) top.style.opacity = hide ? '0' : '1';
-    if (box) box.style.opacity = hide ? '0' : '1';
+    // 原版 ScenarioExecutor._uiObjectForHide 通过 SetActive 切换 Displays 根节点（DialogueBox 未绑定动画组件），
+    // 因此用 hidden 同步隐藏/恢复对话框与顶栏，不保留透明但仍占位/拦截事件的中间态。
+    if (top) top.hidden = hide;
+    if (box) { box.hidden = hide; box.style.opacity = ''; }
+    this.container.querySelector('#vn-screen')?.setAttribute('data-ui-hidden', String(hide));
   }
 
   private updateControlButtons(): void {
     this.container.querySelector('#vn-auto-btn')?.classList.toggle('is-active', this.isAuto);
     this.container.querySelector('#vn-skip-btn')?.classList.toggle('is-active', this.isSkip);
+  }
+
+  /** 同步日志按钮（btn_board_base）Selected 与 Disabled 状态。 */
+  private updateLogButtonState(): void {
+    const btn = this.container.querySelector<HTMLButtonElement>('#vn-log-btn');
+    if (!btn) return;
+    btn.classList.toggle('is-active', this.isLogOpen);
+    btn.disabled = this.finishing || this.logs.length === 0;
   }
 
   private formatText(raw: string): string {
@@ -346,39 +354,38 @@ export class VNPlayerView {
     return { speaker, text };
   }
 
-  private updateLineCounter(): void {
-    if (!this.scene) return;
-    const counterEl = this.container.querySelector('#vn-line-counter');
-    if (counterEl) {
-      const curNum = String(this.lineIndex + 1).padStart(2, '0');
-      const totalNum = String(this.scene.lines.length).padStart(2, '0');
-      counterEl.textContent = `${curNum} / ${totalNum}`;
-    }
-  }
-
   private refreshCurrentTextOnly(): void {
     if (!this.scene) return;
     const line = this.scene.lines[this.lineIndex];
     if (!line) return;
-    this.updateLineCounter();
-    const { speaker, text } = this.getLineSpeakerAndText(line);
-    if (this.speakerEl) {
-      this.speakerEl.textContent = speaker;
-      this.speakerEl.hidden = !speaker;
+    // 选项菜单打开时切换语言：同步刷新选项文案与上下文行，不将上下文覆盖为 Choice 占位文本。
+    if (line.speechWindow === 'Choice' && line.menuOptions && this.isMenuOpen()) {
+      this.renderChoiceMenu(line.menuOptions, true);
+      this.showContextLineForChoice();
+      return;
     }
+    const { speaker, text } = this.getLineSpeakerAndText(line);
+    this.updateSpeaker(line.speechWindow === 'Speech' ? speaker : '', line.speakerKey);
     this.fullText = text;
-    if (!this.isTyping && this.textEl) {
+    if (this.textEl) {
+      // 打字过程中切换语言时直接落定新语言全文，避免继续打出旧语言残留字符。
+      if (this.typewriterTimer !== null) {
+        clearInterval(this.typewriterTimer);
+        this.typewriterTimer = null;
+      }
+      this.isTyping = false;
       this.textEl.textContent = text;
     }
+    if (this.isSkip) this.scheduleSkipTick();
+    else if (this.isAuto && !this.audio.getIsVoicePlaying()) this.scheduleAutoAdvance();
   }
 
   private async presentCurrentLine(): Promise<void> {
-    if (!this.scene) return;
+    if (!this.scene || this.finishing) return;
     this.clearTimers();
 
     const line = this.scene.lines[this.lineIndex];
     if (!line) return;
-    this.updateLineCounter();
 
     // 跳过纯过场占位空行（例如序章第 150 句 twoxtwolove）
     if (
@@ -402,7 +409,7 @@ export class VNPlayerView {
 
     // 舞台与 Spine 4.1 异步并行渲染（不阻塞对白切换与点击响应，内部已有 renderToken 防竞态）
     if (this.stage) {
-      void this.stage.renderLine(line);
+      void this.stage.renderLine(line).catch(() => {});
     }
 
     // 遇到 Choice 菜单首行时展示选项，并在下方保留前一句提问上下文
@@ -426,15 +433,13 @@ export class VNPlayerView {
     }
 
     const { speaker, text } = this.getLineSpeakerAndText(line);
-    if (this.speakerEl) {
-      this.speakerEl.textContent = speaker;
-      this.speakerEl.hidden = !speaker;
-    }
+    this.updateSpeaker(line.speechWindow === 'Speech' ? speaker : '', line.speakerKey);
 
     // 记录历史
     if (text.trim()) {
       this.logs.push({ speaker, text, voicePath: line.voicePath });
       if (this.logs.length > 300) this.logs.shift();
+      this.updateLogButtonState();
     }
 
     // 播放语音（无配音时启用原版打字机音效）
@@ -449,6 +454,16 @@ export class VNPlayerView {
     }
 
     this.startTypewriter(text, !line.voicePath);
+  }
+
+  private updateSpeaker(speaker: string, key: string | null): void {
+    // 姓名色条与右下角装饰使用同一主色。切换到无角色的对白时清除旧色。
+    const tint = key && Object.hasOwn(speakerColors,key) ? speakerColors[key as keyof typeof speakerColors] : '#ffffff';
+    this.dialogueBoxEl?.style.setProperty('--speaker-tint',tint);
+    if (!this.speakerEl) return;
+    this.speakerEl.textContent = speaker;
+    this.speakerEl.hidden = !speaker;
+    this.speakerEl.dataset.speakerKey = key ?? '';
   }
 
   private startTypewriter(text: string, withTypewriterSfx = false): void {
@@ -512,6 +527,14 @@ export class VNPlayerView {
     this.skipTimer = null;
   }
 
+  // LOG/存读档弹层打开时只暂停推进计时器，保留打字机定时器与 AUTO/FAST 选中状态以便关闭后恢复。
+  private pauseAdvanceTimers(): void {
+    if (this.autoTimer !== null) clearTimeout(this.autoTimer);
+    if (this.skipTimer !== null) clearTimeout(this.skipTimer);
+    this.autoTimer = null;
+    this.skipTimer = null;
+  }
+
   private showContextLineForChoice(): void {
     if (!this.scene || !this.dialogueBoxEl) return;
     // 往前找最近一条非 Choice 台词作为选择时的背景对话上下文
@@ -529,15 +552,12 @@ export class VNPlayerView {
 
     if (ctxLine) {
       const { speaker, text } = this.getLineSpeakerAndText(ctxLine);
-      if (this.speakerEl) {
-        this.speakerEl.textContent = speaker;
-        this.speakerEl.hidden = !speaker;
-      }
+      this.updateSpeaker(ctxLine.speechWindow === 'Speech' ? speaker : '', ctxLine.speakerKey);
       if (this.textEl) this.textEl.textContent = text;
     }
   }
 
-  private renderChoiceMenu(options: MenuOption[]): void {
+  private renderChoiceMenu(options: MenuOption[], silent = false): void {
     if (!this.menuLayerEl) return;
     const lang = this.store.state.settings.language;
 
@@ -567,10 +587,11 @@ export class VNPlayerView {
 
             return `
               <div class="vn-choice-frame ${hasReqs ? '' : 'is-locked'}">
-                <button class="vn-choice-btn ${hasReqs ? '' : 'is-locked'}" data-idx="${i}">
-                  <span class="vn-choice-idx" aria-hidden="true">${i + 1}</span>
-                  <span class="vn-choice-btn__text">${label}</span>
+                <button class="vn-choice-btn ${hasReqs ? '' : 'is-locked'}" data-idx="${i}" aria-disabled="${!hasReqs}">
+                  <span class="vn-choice-diamond" aria-hidden="true"></span>
+                  <span class="vn-choice-btn__text">${escapeHtml(label)}</span>
                   <span class="vn-choice-btn__tags">${reqBadges}${unlockBadges}</span>
+                  <span class="vn-choice-diamond is-right" aria-hidden="true"></span>
                 </button>
               </div>
             `;
@@ -579,16 +600,41 @@ export class VNPlayerView {
       </div>
     `;
     this.menuLayerEl.hidden = false;
-    this.audio.playUiSfx('nv_buttonentry', { gain: 0.65 });
+    if (!silent) this.audio.playUiSfx('nv_buttonentry', { gain: 0.65 });
 
-    this.menuLayerEl.querySelectorAll<HTMLButtonElement>('.vn-choice-btn').forEach((btn) => {
+    // 选项出现：默认状态 choice_button_entry 的 5 个根轨中视觉轨为 m_Alpha 与 m_AnchoredPosition.y（16 帧 60Hz，stopTime=0.25s）。
+    // Unity Y 向上，CSS translateY 取 -y；播完取消 fill 以便后续 hover/选中曲线干净接管。
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const entryDuration = (choiceEntry.frames.length - 1) * 1000 / 60;
+      this.menuLayerEl.querySelectorAll<HTMLElement>('.vn-choice-btn').forEach((btn) => {
+        const anim = btn.animate(
+          choiceEntry.frames.map(([alpha, y]) => ({ opacity: alpha, transform: `translateY(${-y}px)` })),
+          { duration: entryDuration },
+        );
+        void anim.finished.then(() => anim.cancel()).catch(() => { /* 视图销毁取消时忽略 */ });
+      });
+    }
+
+    // 使用选项预制体的根变换和透明度曲线，Unity 的纵轴方向与网页相反。
+    const buttons = Array.from(this.menuLayerEl.querySelectorAll<HTMLButtonElement>('.vn-choice-btn'));
+    const play = (target: HTMLElement, frames: Keyframe[]) => target.animate(frames, {
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : (frames.length - 1) * 1000 / 60,
+      fill: 'forwards',
+    }).finished.catch(() => {});
+    let resolving = false;
+    buttons.forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (resolving) return;
         const idx = Number(btn.dataset.idx);
         const opt = options[idx];
         if (!opt) return;
+        resolving = true;
         const canPick = this.store.hasAllItems(opt.requires);
         if (!canPick) {
           this.audio.playUiSfx('nv_needselect', { gain: 0.68 });
+          await play(btn.parentElement!, motion.shake.map(([x, y]) => ({ transform: `translate(${x}px, ${-y}px)` })));
+          if (!btn.isConnected) return;
+          resolving = false;
           const lang = this.store.state.settings.language;
           const chipsHtml = opt.requires
             .filter((id) => !this.store.hasItem(id))
@@ -601,7 +647,7 @@ export class VNPlayerView {
             .join('');
           await showNoticeDialog({
             title: '分支条件未满足',
-            message: '当前剧情内未持有解锁该分支所需的道具。请先通过其他路线收集对应道具，或在「流程图」右上角开启全节点自由解锁后再试。',
+            message: '当前剧情内未持有解锁该分支所需的道具。请先通过其他路线收集对应道具后再试。',
             chipsHtml,
             buttonText: '返回选项',
             audio: this.audio,
@@ -610,19 +656,19 @@ export class VNPlayerView {
         }
         this.audio.playUiSfx('nv_select', { gain: 0.72 });
 
-        if (opt.flowEdgeId && opt.toGroup) {
+        await Promise.all(buttons.map(other => other === btn
+          ? play(other.parentElement!, motion.select.map(([x, y, opacity]) => ({ transform: `scale(${x}, ${y})`, opacity })))
+          : play(other.parentElement!, motion.other.map(([opacity, y]) => ({ transform: `translateY(${-y}px)`, opacity })))));
+        if (!btn.isConnected) return;
+        if (opt.flowEdgeId && opt.toGroup && !this.pendingFlowEdges.some((p) => p.edgeId === opt.flowEdgeId)) {
           this.pendingFlowEdges.push({
             edgeId: opt.flowEdgeId,
             toGroup: opt.toGroup,
-            requires: opt.requires,
-            unlocks: opt.unlocks,
+            requires: [...opt.requires],
+            unlocks: [...opt.unlocks],
           });
         }
-        if (opt.unlocks.length > 0) {
-          const added = this.store.grantItems(opt.unlocks);
-          for (const id of added) this.sessionGainedItems.add(id);
-          if (added.length > 0) void this.store.save();
-        }
+        // 分支道具统一在 completeScene 对实际选中的边结算发放，避免选项后中途退出即提前获得道具。
 
         if (this.menuLayerEl) this.menuLayerEl.hidden = true;
         if (opt.jumpTarget && this.lineKeyToIndex.has(opt.jumpTarget)) {
@@ -637,6 +683,7 @@ export class VNPlayerView {
 
   public advance(): void {
     if (!this.scene) return;
+    if (!canAdvanceNow(!!this.menuLayerEl && !this.menuLayerEl.hidden, !!this.overlayLayerEl && !this.overlayLayerEl.hidden, this.finishing)) return;
     if (this.isTyping) {
       this.clearTimers();
       this.isTyping = false;
@@ -659,10 +706,18 @@ export class VNPlayerView {
   }
 
   private stepAfterLine(cur: SceneLine): void {
-    if (!this.scene) return;
+    if (!this.scene || this.finishing) return;
     if (cur.flowEdges && cur.flowEdges.length > 0) {
-      for (const fe of cur.flowEdges) {
-        this.pendingFlowEdges.push(fe);
+      // 多数行只有 1 条候选边；全表唯一多候选行（real_147 同时列 2201 尾声与 2301 隐藏）只结算实际选中的一条，
+      // 不把候选列表里的隐藏边一并标记为已经过的路线。
+      const selected = selectStepFlowEdges(cur.flowEdges, (toGroup) => {
+        const targetNode = this.manifest.nodes.find((n) => n.groupKey === toGroup);
+        return !!targetNode && this.store.isNodeVisible(targetNode) && this.store.isNodeUnlocked(targetNode);
+      });
+      for (const fe of selected) {
+        if (!this.pendingFlowEdges.some((p) => p.edgeId === fe.edgeId)) {
+          this.pendingFlowEdges.push(structuredClone(fe));
+        }
       }
     }
 
@@ -688,6 +743,7 @@ export class VNPlayerView {
     }
     this.isAuto = false;
     this.isSkip = false;
+    this.clearTimers();
     this.updateControlButtons();
     this.audio.stopAllSceneAudio();
 
@@ -699,7 +755,10 @@ export class VNPlayerView {
     `;
     this.overlayLayerEl.hidden = false;
 
+    let cutsceneDone = false;
     const finishCutscene = () => {
+      if (cutsceneDone || this.finishing) return;
+      cutsceneDone = true;
       const vid = this.overlayLayerEl?.querySelector('#vn-cutscene-video') as HTMLVideoElement | null;
       if (vid) vid.pause();
       this.closeOverlay();
@@ -711,24 +770,44 @@ export class VNPlayerView {
   }
 
   private async finishScene(): Promise<void> {
-    if (!this.scene || !this.overlayLayerEl) return;
+    if (!this.scene || !this.overlayLayerEl || this.finishing) return;
+    this.finishing = true;
     this.clearTimers();
     this.isAuto = false;
     this.isSkip = false;
+    this.isLogOpen = false;
     this.updateControlButtons();
+    this.updateLogButtonState();
     this.audio.stopVoice();
 
-    const result = await this.store.completeScene(this.scene.groupKey, this.pendingFlowEdges);
-    const allGainedIds = Array.from(new Set([...this.sessionGainedItems, ...result.gainedItems]));
-    this.sessionGainedItems.clear();
+    let result: Awaited<ReturnType<ProgressStore['completeScene']>>;
+    try {
+      result = await this.store.completeScene(this.scene.groupKey, this.pendingFlowEdges);
+    } catch (error) {
+      // 写盘或校验异常时解除结算锁并提示玩家，避免界面永久卡死或产生未处理拒绝。
+      this.finishing = false;
+      await showNoticeDialog({
+        title: '结算保存失败',
+        message: String(error),
+        audio: this.audio,
+      });
+      return;
+    }
+    // 原版 ScenarioExecutor 在剧情结束时对 _uiObjectForHide（Displays 根）做隐藏；结算持久化已完成，此处隐藏对白显示层。
+    const finishedWrap = this.container.querySelector<HTMLElement>('#vn-dialogue-wrap');
+    const finishedTop = this.container.querySelector<HTMLElement>('#vn-topbar');
+    if (finishedWrap) { finishedWrap.hidden = true; finishedWrap.style.opacity = ''; }
+    if (finishedTop) finishedTop.hidden = true;
+    this.container.querySelector('#vn-screen')?.setAttribute('data-finish-shown', '1');
+
     const lang = this.store.state.settings.language;
 
     const gainedHtml =
-      allGainedIds.length > 0
+      result.gainedItems.length > 0
         ? `<div class="finish-section">
              <div class="finish-section__title">获得新道具</div>
              <div class="finish-chips">
-               ${allGainedIds
+               ${result.gainedItems
                  .map((id) => {
                    const it = this.manifest.items.find((x) => x.id === id);
                    if (!it) return '';
@@ -742,16 +821,8 @@ export class VNPlayerView {
            </div>`
         : '';
 
-    // 仅选择已实际解锁的下一个节点，避免直接跳进仍受 hiddenCondition 锁定的隐藏章
-    const candidateKeys = [
-      ...this.pendingFlowEdges.map((e) => e.toGroup),
-      ...result.unlockedNodes,
-      this.manifest.nodes.find((n) => n.groupKey === this.scene?.groupKey)?.nextGroup || '',
-    ].filter(Boolean);
-    const nextNode =
-      candidateKeys
-        .map((k) => this.manifest.nodes.find((n) => n.groupKey === k))
-        .find((n) => n && this.store.isNodeUnlocked(n)) || null;
+    const nextNodeKey = result.nextGroup;
+    const nextNode = nextNodeKey ? this.manifest.nodes.find((n) => n.groupKey === nextNodeKey) : null;
 
     this.overlayLayerEl.innerHTML = `
       <div class="modal-card finish-card">
@@ -778,10 +849,19 @@ export class VNPlayerView {
     `;
     this.overlayLayerEl.hidden = false;
 
+    if (!window.nikkeHost && nextNode) void loadScene(nextNode.groupKey).catch(() => {});
     this.overlayLayerEl.querySelector('#finish-replay-btn')?.addEventListener('click', () => {
       this.closeOverlay();
+      this.finishing = false;
+      this.isUiHidden = false;
+      this.isLogOpen = false;
+      if (finishedWrap) finishedWrap.hidden = false;
+      if (finishedTop) finishedTop.hidden = false;
+      this.container.querySelector('#vn-screen')?.setAttribute('data-finish-shown', '0');
+      this.container.querySelector('#vn-screen')?.setAttribute('data-ui-hidden', 'false');
       this.lineIndex = 0;
       this.pendingFlowEdges = [];
+      this.updateLogButtonState();
       void this.presentCurrentLine();
     });
     this.overlayLayerEl.querySelector('#finish-flow-btn')?.addEventListener('click', () => {
@@ -796,7 +876,10 @@ export class VNPlayerView {
   }
 
   private openLogModal(): void {
-    if (!this.overlayLayerEl) return;
+    if (!this.overlayLayerEl || this.finishing) return;
+    this.pauseAdvanceTimers();
+    this.isLogOpen = true;
+    this.updateLogButtonState();
     this.overlayLayerEl.innerHTML = `
       <div class="modal-card log-modal">
         <div class="modal-header">
@@ -809,10 +892,10 @@ export class VNPlayerView {
               (l, idx) => `
               <div class="log-item">
                 <div class="log-item__head">
-                  <span class="log-item__speaker">${l.speaker || '旁白'}</span>
+                  <span class="log-item__speaker">${l.speaker ? escapeHtml(l.speaker) : '旁白'}</span>
                   ${l.voicePath ? `<button class="log-voice-btn" data-idx="${idx}">🔊 重听</button>` : ''}
                 </div>
-                <div class="log-item__text">${l.text}</div>
+                <div class="log-item__text">${escapeHtml(l.text)}</div>
               </div>
             `,
             )
@@ -834,15 +917,18 @@ export class VNPlayerView {
   }
 
   private openSaveModal(): void {
-    if (!this.overlayLayerEl || !this.scene) return;
+    if (!this.overlayLayerEl || !this.scene || this.finishing) return;
+    this.pauseAdvanceTimers();
+    const lang = this.store.state.settings.language;
+    const sceneTitle = lang === 'ja' ? this.scene.titleJa || this.scene.titleZh : this.scene.titleZh || this.scene.titleJa;
     const slotsHtml = Array.from({ length: 6 }, (_, i) => i + 1)
       .map((slotId) => {
         const s = this.store.state.slots.find((x) => x.id === slotId);
         return `
           <div class="save-slot">
             <div class="save-slot__info">
-              <div class="save-slot__title">存档 ${slotId} ${s ? `— ${s.sceneTitle}` : '（空）'}</div>
-              <div class="save-slot__meta">${s ? `${s.savedAt} · 第 ${s.lineIndex + 1} 句：${s.linePreview}` : '点击保存当前阅读进度'}</div>
+              <div class="save-slot__title">存档 ${slotId} ${s ? `— ${escapeHtml(s.sceneTitle)}` : '（空）'}</div>
+              <div class="save-slot__meta">${s ? `${escapeHtml(s.savedAt)} · 第 ${s.lineIndex + 1} 句：${escapeHtml(s.linePreview)}` : '点击保存当前阅读进度'}</div>
             </div>
             <div class="save-slot__btns">
               <button class="btn-accent save-write-btn" data-id="${slotId}">保存</button>
@@ -866,23 +952,27 @@ export class VNPlayerView {
 
     this.overlayLayerEl.querySelector('#modal-close-btn')?.addEventListener('click', () => this.closeOverlay());
     this.overlayLayerEl.querySelectorAll<HTMLButtonElement>('.save-write-btn').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
+      btn.addEventListener('click', async () => {
         if (!this.scene) return;
         const id = Number(btn.dataset.id);
         const cur = this.scene.lines[this.lineIndex];
-        const lang = this.store.state.settings.language;
-        await this.store.saveSlot({
-          id,
-          groupKey: this.scene.groupKey,
-          sceneTitle: lang === 'ja' ? this.scene.titleJa : this.scene.titleZh,
-          lineIndex: this.lineIndex,
-          linePreview: this.formatText(
-            lang === 'ja' ? cur?.ja || cur?.zhCN || '' : cur?.zhCN || cur?.ja || '',
-          ).slice(0, 32),
-          pendingFlowEdges: this.pendingFlowEdges,
-        });
-        this.openSaveModal();
+        try {
+          await this.store.saveSlot({
+            id,
+            groupKey: this.scene.groupKey,
+            sceneTitle,
+            lineIndex: this.lineIndex,
+            linePreview: this.formatText(cur ? (lang === 'ja' ? cur.ja || cur.zhCN : cur.zhCN || cur.ja) : '').slice(0, 32),
+            pendingFlowEdges: this.pendingFlowEdges,
+          });
+          this.openSaveModal();
+        } catch (error) {
+          await showNoticeDialog({
+            title: '存档保存失败',
+            message: String(error),
+            audio: this.audio,
+          });
+        }
       });
     });
     this.overlayLayerEl.querySelectorAll<HTMLButtonElement>('.save-load-btn').forEach((btn) => {
@@ -900,17 +990,31 @@ export class VNPlayerView {
       this.overlayLayerEl.hidden = true;
       this.overlayLayerEl.innerHTML = '';
     }
+    this.isLogOpen = false;
+    this.updateLogButtonState();
+    if (this.scene && !this.finishing) {
+      if (this.isAuto && !this.isTyping) this.scheduleAutoAdvance();
+      if (this.isSkip && !this.isTyping) this.scheduleSkipTick();
+    }
   }
 
   public destroy(): void {
+    this.sceneRequest++;
+    this.finishing = true;
     this.clearTimers();
     this.audio.stopAllSceneAudio();
     window.removeEventListener('keydown', this.handleKeyDown);
-    window.removeEventListener('keyup', this.handleKeyUp);
+    for (const vid of this.container.querySelectorAll('video')) {
+      try { vid.pause(); } catch { /* 忽略 */ }
+    }
+    for (const el of this.container.querySelectorAll('*')) {
+      el.getAnimations().forEach((a) => { try { a.cancel(); } catch { /* 忽略已释放动画 */ } });
+    }
     if (this.stage) {
       this.stage.destroy();
       this.stage = null;
     }
     this.scene = null;
+    this.container.innerHTML = '';
   }
 }

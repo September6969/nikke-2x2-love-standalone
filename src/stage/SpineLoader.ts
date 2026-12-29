@@ -6,7 +6,7 @@ import {
   Spine,
   TextureAtlas,
 } from '@pixi-spine/all-4.1';
-import { assetUrl } from '../core/audio';
+import { assetUrl } from '../platform';
 
 const skeletonCache = new Map<string, Promise<SkeletonData>>();
 
@@ -99,6 +99,7 @@ export function loadSpineData(
   })();
 
   skeletonCache.set(cacheKey, task);
+  void task.catch(() => skeletonCache.delete(cacheKey));
   return task;
 }
 

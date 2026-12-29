@@ -1,7 +1,6 @@
 import type { GameManifest, PlayerSettings } from '../types';
-import { assetUrl } from './content';
 
-export { assetUrl, dataUrl } from './content';
+import { assetUrl } from '../platform';
 
 /**
  * 多通道音频管理器：
@@ -22,6 +21,7 @@ export class AudioController {
 
   private voiceAudio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
+  private voiceSource: MediaElementAudioSourceNode | null = null;
   private voiceAnalyser: AnalyserNode | null = null;
   private voiceDataArray: Uint8Array<ArrayBuffer> | null = null;
   private isVoicePlaying = false;
@@ -54,6 +54,11 @@ export class AudioController {
       }
     }
     return this.audioCtx;
+  }
+
+  public unlockPlayback(): void {
+    const context = this.getOrCreateContext();
+    if (context?.state === 'suspended') void context.resume().catch(console.warn);
   }
 
   public preloadUiSfx(keys: string[]): void {
@@ -199,10 +204,6 @@ export class AudioController {
     this.applyBgm('set', key);
   }
 
-  public getCurrentBgmKey(): string | null {
-    return this.bgmAudio && !this.bgmAudio.paused ? this.currentBgmKey : null;
-  }
-
   public stopBgm(): void {
     if (this.bgmAudio) {
       this.bgmAudio.pause();
@@ -275,6 +276,7 @@ export class AudioController {
       analyser.fftSize = 128;
       source.connect(analyser);
       analyser.connect(this.audioCtx.destination);
+      this.voiceSource = source;
       this.voiceAnalyser = analyser;
       this.voiceDataArray = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     } catch {
@@ -301,6 +303,9 @@ export class AudioController {
       this.voiceAudio.src = '';
       this.voiceAudio = null;
     }
+    this.voiceSource?.disconnect();
+    this.voiceAnalyser?.disconnect();
+    this.voiceSource = null;
     this.voiceAnalyser = null;
     this.voiceDataArray = null;
   }

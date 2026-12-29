@@ -7,12 +7,17 @@
   "scripts": {
     "dev:vite": "vite",
     "build:web": "vite build",
+    "build:browser": "npm run prepare:v2 && vite build --outDir dist-web && python tools/web_v2.py pack",
+    "preview:browser": "vite preview --outDir dist-web --host 127.0.0.1",
     "start": "npm run build:web && electron .",
     "electron": "electron .",
     "package:win": "npm run build:web && python tools/package_portable.py",
     "collect-assets": "python tools/collect_assets.py",
     "compile-data": "python tools/compile_data.py",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepare:v2": "python tools/web_v2.py prepare",
+    "verify:v2": "python tools/web_v2.py verify",
+    "test:v2": "esbuild src/core/store.ts --bundle --platform=node --outfile=tools/store-bundle.cjs && esbuild src/ui/particleMath.ts --bundle --platform=node --outfile=tools/particle-math-bundle.cjs && node tools/save-compat-and-invalid-tests.cjs && node tools/particle-matrix-tests-v2.cjs"
   },
   "dependencies": {
     "@pixi-spine/all-4.1": "4.0.6",

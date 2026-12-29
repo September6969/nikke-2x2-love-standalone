@@ -151,6 +151,7 @@ export class StageRenderer {
   }
 
   public destroy(): void {
+    this.renderToken++;
     this.portraitObserver?.disconnect();
     this.app.destroy(true, { children: true });
   }
@@ -770,18 +771,22 @@ export class DynamicCgPreview {
     this.app.renderer.on('resize', () => this.fit());
   }
 
+  private loadToken = 0;
+
   public async loadCg(
     id: string,
     skeletonPath: string,
     atlasPath: string,
     texturePaths: string[],
   ): Promise<void> {
+    const token = ++this.loadToken;
     if (this.cgSpine) {
       this.app.stage.removeChildren();
       this.cgSpine.destroy();
       this.cgSpine = null;
     }
     const data = await loadSpineData(`cg:${id}`, skeletonPath, atlasPath, texturePaths);
+    if (token !== this.loadToken) return;
     const spine = createSpineInstance(data);
     const anim = data.findAnimation('idle') ? 'idle' : data.animations[0]?.name;
     if (anim) spine.state.setAnimation(0, anim, true);
@@ -814,6 +819,7 @@ export class DynamicCgPreview {
   }
 
   public destroy(): void {
+    this.loadToken++;
     this.app.destroy(true, { children: true });
   }
 }

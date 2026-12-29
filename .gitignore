@@ -4,3 +4,10 @@ dist/
 assets/
 *.log
 .DS_Store
+
+dist-web/
+/src/ui/choiceEntryMotion.json
+/src/ui/choiceMotion.json
+/src/ui/flowLayout.json
+/src/ui/uvShaderSource.ts
+tools/*-bundle.cjs

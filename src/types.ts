@@ -222,8 +222,10 @@ export interface PlayerSettings {
 }
 
 export interface PlayerProgress {
+  lastSeenGroup?: string;
   unlockedNodes: string[];
   completedNodes: string[];
+  traversedEdges?: number[];
   readLines: number;
   ownedItems: number[];
   consumedItems: number[];
@@ -231,4 +233,10 @@ export interface PlayerProgress {
   seenTutorials: boolean;
   slots: SaveSlot[];
   settings: PlayerSettings;
+}
+
+/** 顶栏头像与棱镜运行时显示状态（对应原版 TopBarInfoSetter._showUserInfo 与 NKUserAccount.IconPrismProperty）。 */
+export interface UserPortraitState {
+  showUserInfo: boolean;
+  iconPrism: boolean;
 }
