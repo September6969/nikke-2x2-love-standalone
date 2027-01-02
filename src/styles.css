@@ -2238,6 +2238,14 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
 
 /* 本地主菜单采用校园手账配色，沿用剧情界面的圆角与选中高光。 */
 .hub-screen .hub-scrim { background:linear-gradient(105deg,#ffeff59e,transparent 42%),linear-gradient(0deg,#f6dbea70,transparent 30%); }
+/* 壁纸 2 为 1:1 夜色构图：桌面宽屏下用同色调虚化背景承接左右余白，避免强行放大裁切人物。 */
+.hub-screen[data-cg="twoxtwo2"] .hub-bg-fallback {
+  filter:blur(22px) brightness(.52) saturate(1.1);
+  transform:scale(1.08);
+}
+.hub-screen[data-cg="twoxtwo2"] .hub-scrim {
+  background:linear-gradient(105deg,rgba(24,28,50,.55),transparent 46%),linear-gradient(0deg,rgba(28,22,42,.52),transparent 34%);
+}
 .hub-screen .hub-vignette,.hub-screen .dock-btn::before { display:none; }
 .hub-brand { transform:rotate(-3.5deg); text-align:center; }
 .hub-brand .hub-brand__tag,.hub-brand .hub-brand__sub {

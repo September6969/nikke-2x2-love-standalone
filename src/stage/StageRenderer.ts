@@ -765,10 +765,12 @@ export class StageRenderer {
  */
 export class DynamicCgPreview {
   private app: Application;
+  private hostEl: HTMLElement;
   private cgSpine: Spine | null = null;
   private fitMode: 'contain' | 'cover';
 
   constructor(hostEl: HTMLElement, fitMode: 'contain' | 'cover' = 'contain') {
+    this.hostEl = hostEl;
     this.fitMode = fitMode;
     this.app = new Application({
       resizeTo: hostEl,
@@ -816,26 +818,46 @@ export class DynamicCgPreview {
     const refW = data.width > 100 ? data.width : 1920;
     const refH = data.height > 100 ? data.height : 1080;
     const isFullSquareCg = this.currentCgId === 'twoxtwo2';
-    // cover 模式保持画幅左右无缝铺满，避免露出底色；
-    // twoxtwo1 顶部含留白需贴底对齐，twoxtwo2 人物头部位于画幅上中段需按上部焦点构图。
+    const isLandscapeSquare = this.fitMode === 'cover' && isFullSquareCg && w > h;
+    // cover 模式：
+    // - twoxtwo1 顶部含留白且背景宽幅，直接 cover 贴底；
+    // - twoxtwo2 为 1:1 近景构图：横屏按高度完整展示（两侧由虚化背景承接，不强行放大裁切人物），竖屏按 cover 居中。
     const scale =
       this.fitMode === 'cover'
-        ? Math.max(w / refW, h / refH) * (isFullSquareCg ? 1.04 : 1.12)
+        ? isLandscapeSquare
+          ? (h / refH) * 1.02
+          : Math.max(w / refW, h / refH) * (isFullSquareCg ? 1.04 : 1.12)
         : Math.min(w / refW, h / refH);
     this.cgSpine.scale.set(scale);
     const drawW = refW * scale;
     const drawH = refH * scale;
     const xPos =
       this.fitMode === 'cover'
-        ? Math.max(w - drawW * 0.5, Math.min(w * (isFullSquareCg ? 0.54 : 0.53), drawW * 0.5))
+        ? isLandscapeSquare
+          ? Math.min(w - drawW * 0.5, Math.max(drawW * 0.5, w * 0.58))
+          : Math.max(w - drawW * 0.5, Math.min(w * 0.53, drawW * 0.5))
         : w / 2;
     const yOffset =
       this.fitMode === 'cover'
-        ? isFullSquareCg
-          ? Math.max(h, Math.min(drawH, drawH * 0.87))
-          : h + drawH * 0.04
+        ? isLandscapeSquare
+          ? h + (drawH - h) * 0.5
+          : isFullSquareCg
+            ? Math.max(h, Math.min(drawH, drawH * 0.87))
+            : h + drawH * 0.04
         : h - (h - drawH) / 2;
     this.cgSpine.position.set(xPos, yOffset);
+    // 横屏展示 1:1 壁纸 2 时对左右边界做柔和羽化，与两侧虚化底图自然融合
+    if (isLandscapeSquare) {
+      const leftPct = Math.max(0, ((xPos - drawW * 0.5) / w) * 100);
+      const rightPct = Math.min(100, ((xPos + drawW * 0.5) / w) * 100);
+      const feather = 7;
+      const mask = `linear-gradient(90deg, transparent ${leftPct.toFixed(1)}%, #000 ${Math.min(rightPct, leftPct + feather).toFixed(1)}%, #000 ${Math.max(leftPct, rightPct - feather).toFixed(1)}%, transparent ${rightPct.toFixed(1)}%)`;
+      this.hostEl.style.maskImage = mask;
+      this.hostEl.style.webkitMaskImage = mask;
+    } else {
+      this.hostEl.style.maskImage = '';
+      this.hostEl.style.webkitMaskImage = '';
+    }
   }
 
   public destroy(): void {

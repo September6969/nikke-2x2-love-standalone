@@ -43,12 +43,17 @@ export class HubView {
     this.audio = audio;
     this.onOpenFlow = onOpenFlow;
     this.onContinueSave = onContinueSave;
-    // 读取本次会话内玩家选中的主菜单动态壁纸索引
+    // 每次进入主菜单默认随机选择一套动态壁纸；若当前会话手动切过则沿用
+    const cgCount = Object.keys(this.manifest.cg).length;
     try {
-      const saved = Number(sessionStorage.getItem('nikke_hub_cg_idx') || '0');
-      if (Number.isInteger(saved) && saved >= 0) this.activeCgIndex = saved;
+      const saved = sessionStorage.getItem('nikke_hub_cg_idx');
+      if (saved !== null && Number.isInteger(Number(saved)) && Number(saved) >= 0) {
+        this.activeCgIndex = Number(saved);
+      } else if (cgCount > 1) {
+        this.activeCgIndex = Math.floor(Math.random() * cgCount);
+      }
     } catch {
-      /* 忽略隐私模式限制 */
+      if (cgCount > 1) this.activeCgIndex = Math.floor(Math.random() * cgCount);
     }
     this.render();
   }
@@ -66,18 +71,22 @@ export class HubView {
 
     const cgKeys = Object.keys(this.manifest.cg);
     const cgIdx = cgKeys.length > 0 ? this.activeCgIndex % cgKeys.length : 0;
+    const activeCgId = cgKeys[cgIdx] || 'twoxtwo1';
     const isBgmActive = !!this.audio.getCurrentBgmKey();
     const isFsActive = typeof document !== 'undefined' && !!document.fullscreenElement;
 
-    // 动态背景加载前显示活动封面
-    const fallbackBg =
+    const getFallbackBg = (cgId: string) =>
+      (cgId === 'twoxtwo2'
+        ? this.manifest.uiImages['ui_event_bg_2x2love_part2']
+        : this.manifest.uiImages['ui_event_bg_2x2love_part1']) ||
       this.manifest.uiImages['ui_event_bg_2x2love_part1'] ||
       this.manifest.album[0]?.imagePath ||
       '';
+    const fallbackBg = getFallbackBg(activeCgId);
     this.container.innerHTML = `
-      <div class="hub-screen is-entering">
-        <div class="hub-bg-fallback" style="${fallbackBg ? `background-image:url('${assetUrl(fallbackBg)}')` : ''}"></div>
-        <div class="hub-bg-cg" id="hub-bg-cg"></div>
+      <div class="hub-screen is-entering" data-cg="${activeCgId}">
+        <div class="hub-bg-fallback" id="hub-bg-fallback" style="${fallbackBg ? `background-image:url('${assetUrl(fallbackBg)}')` : ''}"></div>
+        <div class="hub-bg-cg" id="hub-bg-cg" data-cg="${activeCgId}"></div>
         <div class="hub-scrim"></div><div class="hub-vignette"></div>
 
         <header class="hub-header">
@@ -155,13 +164,20 @@ export class HubView {
 
     this.modalHost = this.container.querySelector('#hub-modal-host');
 
-    // 挂载主界面实时动态 CG（默认 twoxtwo1，支持右上角切换）
+    // 挂载主界面实时动态 CG（随机初始化，支持右上角切换）
+    const hubRoot = this.container.querySelector<HTMLElement>('.hub-screen');
+    const bgFallbackEl = this.container.querySelector<HTMLElement>('#hub-bg-fallback');
     const cgHost = this.container.querySelector('#hub-bg-cg') as HTMLElement | null;
     const mountCg = (idx: number) => {
       if (!cgHost || cgKeys.length === 0) return;
       const cg = this.manifest.cg[cgKeys[idx % cgKeys.length]];
       if (!cg) return;
       cgHost.dataset.cg = cg.id;
+      if (hubRoot) hubRoot.dataset.cg = cg.id;
+      if (bgFallbackEl) {
+        const fb = getFallbackBg(cg.id);
+        bgFallbackEl.style.backgroundImage = fb ? `url('${assetUrl(fb)}')` : '';
+      }
       if (!this.bgPreview) {
         this.bgPreview = new DynamicCgPreview(cgHost, 'cover');
       }
