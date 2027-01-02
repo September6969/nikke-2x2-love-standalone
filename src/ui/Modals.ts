@@ -285,8 +285,9 @@ export function showSupplementalModal(
   audio?: AudioController,
 ): void {
   const chats = manifest.supplemental.filter((s) => s.category === 'messenger');
-  const events = manifest.supplemental.filter((s) => s.category !== 'messenger');
-  let activeKey = chats[0]?.groupKey || events[0]?.groupKey || '';
+  // 原版活动包内 category !== 'messenger' 的 44 条档案均为韩文内部测试占位文本
+  //（"테스트용 로케일입니다. 번역하지 말아주세요."），无正式对白，故不向玩家展示；原始 compiled 文件保留备查。
+  let activeKey = chats[0]?.groupKey || '';
   let stepMode = false; // false=全部展示, true=模拟逐条对话
   let visibleCount = 1;
   let cachedData: CompiledSupplemental | null = null;
@@ -457,20 +458,13 @@ export function showSupplementalModal(
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card wide-modal">
         <div class="modal-header">
-          <h3>聊天与剧场</h3>
+          <h3>BlaBla 聊天</h3>
           <button class="btn-ghost" id="modal-close-btn">✕</button>
         </div>
         <div class="supp-layout">
           <aside class="supp-sidebar">
-            <div class="supp-group-title">BlaBla 手机聊天</div>
+            <div class="supp-group-title">BlaBla 手机聊天 · ${chats.length}</div>
             ${chats
-              .map(
-                (c) =>
-                  `<button class="supp-nav-btn ${c.groupKey === activeKey ? 'is-active' : ''}" data-key="${c.groupKey}"><span>${getFriendlyTitle(c.groupKey, false)}</span><span class="supp-nav-count">${c.lineCount}</span></button>`,
-              )
-              .join('')}
-            <div class="supp-group-title">小剧场</div>
-            ${events
               .map(
                 (c) =>
                   `<button class="supp-nav-btn ${c.groupKey === activeKey ? 'is-active' : ''}" data-key="${c.groupKey}"><span>${getFriendlyTitle(c.groupKey, false)}</span><span class="supp-nav-count">${c.lineCount}</span></button>`,

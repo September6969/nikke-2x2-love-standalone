@@ -14,7 +14,7 @@ import {
 /**
  * 2×2 LOVE 活动主界面（Hub）：
  * - 背景实时渲染动态 CG (twoxtwo1)
- * - 提供剧情流程图、背包、图鉴/动态CG、进度奖励与教程、补充聊天与小剧场、点唱机与设置入口
+ * - 提供剧情流程图、背包、图鉴/动态CG、进度与教程、BlaBla 聊天、点唱机与设置入口
  */
 export class HubView {
   private container: HTMLElement;
@@ -149,8 +149,8 @@ export class HubView {
             <span class="dock-btn__meta">${this.manifest.rewards.length} 档 · ${this.manifest.tutorials.length} 教程</span>
           </button>
           <button class="dock-btn" id="dock-supp" style="--i:4"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H10l-6 4v-4H3zM7 10h10"/></svg></span>
-            <span class="dock-btn__title">聊天与剧场</span>
-            <span class="dock-btn__meta">${this.manifest.supplemental.length} 份档案</span>
+            <span class="dock-btn__title">BlaBla 聊天</span>
+            <span class="dock-btn__meta">${this.manifest.supplemental.filter((s) => s.category === 'messenger').length} 段对话</span>
           </button>
           <button class="dock-btn" id="dock-settings" style="--i:5"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M10 17V5l11-2v12M10 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0"/></svg></span>
             <span class="dock-btn__title">设置与点唱机</span>
