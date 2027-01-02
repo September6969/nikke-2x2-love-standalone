@@ -783,6 +783,7 @@ export class DynamicCgPreview {
   }
 
   private loadToken = 0;
+  private currentCgId = '';
 
   public async loadCg(
     id: string,
@@ -791,6 +792,7 @@ export class DynamicCgPreview {
     texturePaths: string[],
   ): Promise<void> {
     const token = ++this.loadToken;
+    this.currentCgId = id;
     if (this.cgSpine) {
       this.app.stage.removeChildren();
       this.cgSpine.destroy();
@@ -813,19 +815,26 @@ export class DynamicCgPreview {
     const data = this.cgSpine.skeleton.data;
     const refW = data.width > 100 ? data.width : 1920;
     const refH = data.height > 100 ? data.height : 1080;
-    // cover 模式保持画幅左右无缝铺满，避免左侧露出底色，同时让双人立绘略偏右避开左侧文字区
+    const isFullSquareCg = this.currentCgId === 'twoxtwo2';
+    // cover 模式保持画幅左右无缝铺满，避免露出底色；
+    // twoxtwo1 顶部含留白需贴底对齐，twoxtwo2 人物头部位于画幅上中段需按上部焦点构图。
     const scale =
       this.fitMode === 'cover'
-        ? Math.max(w / refW, h / refH) * 1.12
+        ? Math.max(w / refW, h / refH) * (isFullSquareCg ? 1.04 : 1.12)
         : Math.min(w / refW, h / refH);
     this.cgSpine.scale.set(scale);
     const drawW = refW * scale;
     const drawH = refH * scale;
     const xPos =
       this.fitMode === 'cover'
-        ? Math.max(w - drawW * 0.5, Math.min(w * 0.53, drawW * 0.5))
+        ? Math.max(w - drawW * 0.5, Math.min(w * (isFullSquareCg ? 0.54 : 0.53), drawW * 0.5))
         : w / 2;
-    const yOffset = this.fitMode === 'cover' ? h + drawH * 0.04 : h - (h - drawH) / 2;
+    const yOffset =
+      this.fitMode === 'cover'
+        ? isFullSquareCg
+          ? Math.max(h, Math.min(drawH, drawH * 0.87))
+          : h + drawH * 0.04
+        : h - (h - drawH) / 2;
     this.cgSpine.position.set(xPos, yOffset);
   }
 

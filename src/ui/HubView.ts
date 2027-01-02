@@ -161,6 +161,7 @@ export class HubView {
       if (!cgHost || cgKeys.length === 0) return;
       const cg = this.manifest.cg[cgKeys[idx % cgKeys.length]];
       if (!cg) return;
+      cgHost.dataset.cg = cg.id;
       if (!this.bgPreview) {
         this.bgPreview = new DynamicCgPreview(cgHost, 'cover');
       }

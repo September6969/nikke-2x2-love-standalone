@@ -2364,6 +2364,7 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
 }
 @media (max-aspect-ratio: 3/4) {
   .hub-screen .hub-bg-cg { transform:translateY(-21%); }
+  .hub-screen .hub-bg-cg[data-cg="twoxtwo2"] { transform:translateY(-3%); }
   .hub-screen .hub-scrim { background:linear-gradient(#ffedf69c,transparent 24%,transparent 58%,#ffe8f4 79%); }
 }
 
