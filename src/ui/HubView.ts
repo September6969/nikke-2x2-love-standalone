@@ -26,6 +26,8 @@ export class HubView {
 
   private bgPreview: DynamicCgPreview | null = null;
   private modalHost: HTMLElement | null = null;
+  private activeCgIndex = 0;
+  private onFullscreenChange: (() => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -41,6 +43,13 @@ export class HubView {
     this.audio = audio;
     this.onOpenFlow = onOpenFlow;
     this.onContinueSave = onContinueSave;
+    // 读取本次会话内玩家选中的主菜单动态壁纸索引
+    try {
+      const saved = Number(sessionStorage.getItem('nikke_hub_cg_idx') || '0');
+      if (Number.isInteger(saved) && saved >= 0) this.activeCgIndex = saved;
+    } catch {
+      /* 忽略隐私模式限制 */
+    }
     this.render();
   }
 
@@ -54,6 +63,11 @@ export class HubView {
       ? prologue?.titleJa || prologue?.titleZh
       : prologue?.titleZh;
     const latestSlot = [...this.store.state.slots].sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0];
+
+    const cgKeys = Object.keys(this.manifest.cg);
+    const cgIdx = cgKeys.length > 0 ? this.activeCgIndex % cgKeys.length : 0;
+    const isBgmActive = !!this.audio.getCurrentBgmKey();
+    const isFsActive = typeof document !== 'undefined' && !!document.fullscreenElement;
 
     // 动态背景加载前显示活动封面
     const fallbackBg =
@@ -73,15 +87,16 @@ export class HubView {
             <p class="hub-brand__sub">双倍心跳 · 剧情回忆</p>
           </div>
           <div class="hub-header__actions">
-            <button class="btn-outline" id="hub-bgm-btn">♪ 主题曲</button>
-            ${window.nikkeHost || document.fullscreenEnabled ? '<button class="btn-outline" id="hub-fullscreen-btn">全屏</button>' : ''}
+            <button class="btn-outline hub-tool-btn ${isBgmActive ? 'is-active' : ''}" id="hub-bgm-btn" aria-pressed="${isBgmActive}">${isBgmActive ? '♫ 播放中' : '♪ 主题曲'}</button>
+            ${cgKeys.length > 1 ? `<button class="btn-outline hub-tool-btn" id="hub-bg-btn" title="切换主菜单动态壁纸">✦ 壁纸 ${cgIdx + 1}/${cgKeys.length}</button>` : ''}
+            ${window.nikkeHost || document.fullscreenEnabled ? `<button class="btn-outline hub-tool-btn" id="hub-fullscreen-btn">${isFsActive ? '退出全屏' : '全屏'}</button>` : ''}
           </div>
         </header>
 
         <main class="hub-main">
           <div class="hub-status-card">
             <div class="hub-status-row">
-              <span>心动足迹</span>
+              <span class="hub-status-label">心动足迹</span>
               <strong>${completed} / ${total} 节点 · ${ratio}%</strong>
             </div>
             <div class="hub-progress-bar" role="progressbar" aria-label="剧情达成率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio}">
@@ -91,8 +106,11 @@ export class HubView {
 
           <div class="hub-cta-row">
             <button class="btn-hero" id="hub-flow-btn">
-              <span class="btn-hero__main">剧情地图</span>
-              <span class="btn-hero__sub">Part 1 · Part 2 · 隐藏结局</span>
+              <span class="btn-hero__body">
+                <span class="btn-hero__main">剧情地图</span>
+                <span class="btn-hero__sub">Part 1 · Part 2 · 隐藏结局</span>
+              </span>
+              <span class="btn-hero__arrow" aria-hidden="true">→</span>
             </button>
             ${
               latestSlot
@@ -109,23 +127,23 @@ export class HubView {
         </main>
 
         <nav class="hub-dock" aria-label="活动功能">
-          <button class="dock-btn" id="dock-items" style="--i:1"><svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 7V5a4 4 0 0 1 8 0v2M4 7h16l1 14H3zM8 11v2m8-2v2"/></svg>
+          <button class="dock-btn" id="dock-items" style="--i:1"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M8 7V5a4 4 0 0 1 8 0v2M4 7h16l1 14H3zM8 11v2m8-2v2"/></svg></span>
             <span class="dock-btn__title">背包道具</span>
             <span class="dock-btn__meta">${this.store.state.ownedItems.length} / ${this.manifest.items.length}</span>
           </button>
-          <button class="dock-btn" id="dock-album" style="--i:2"><svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg>
+          <button class="dock-btn" id="dock-album" style="--i:2"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg></span>
             <span class="dock-btn__title">回忆图鉴</span>
             <span class="dock-btn__meta">${this.manifest.album.length} 静图 + ${Object.keys(this.manifest.cg).length} CG</span>
           </button>
-          <button class="dock-btn" id="dock-mission" style="--i:3"><svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M2 8h20v4H2zM4 12v9h16v-9M12 8v13M12 8C0 8 8-4 12 8C16-4 24 8 12 8"/></svg>
-            <span class="dock-btn__title">奖励与教程</span>
+          <button class="dock-btn" id="dock-mission" style="--i:3"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M2 8h20v4H2zM4 12v9h16v-9M12 8v13M12 8C0 8 8-4 12 8C16-4 24 8 12 8"/></svg></span>
+            <span class="dock-btn__title">进度与教程</span>
             <span class="dock-btn__meta">${this.manifest.rewards.length} 档 · ${this.manifest.tutorials.length} 教程</span>
           </button>
-          <button class="dock-btn" id="dock-supp" style="--i:4"><svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H10l-6 4v-4H3zM7 10h10"/></svg>
+          <button class="dock-btn" id="dock-supp" style="--i:4"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v13H10l-6 4v-4H3zM7 10h10"/></svg></span>
             <span class="dock-btn__title">聊天与剧场</span>
             <span class="dock-btn__meta">${this.manifest.supplemental.length} 份档案</span>
           </button>
-          <button class="dock-btn" id="dock-settings" style="--i:5"><svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M10 17V5l11-2v12M10 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0"/></svg>
+          <button class="dock-btn" id="dock-settings" style="--i:5"><span class="dock-btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M10 17V5l11-2v12M10 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0"/></svg></span>
             <span class="dock-btn__title">设置与点唱机</span>
             <span class="dock-btn__meta">${Object.keys(this.manifest.bgm).length} 首 BGM</span>
           </button>
@@ -137,25 +155,68 @@ export class HubView {
 
     this.modalHost = this.container.querySelector('#hub-modal-host');
 
-    // 挂载主界面实时动态 CG twoxtwo1
+    // 挂载主界面实时动态 CG（默认 twoxtwo1，支持右上角切换）
     const cgHost = this.container.querySelector('#hub-bg-cg') as HTMLElement | null;
-    const cg1 = this.manifest.cg['twoxtwo1'];
-    if (cgHost && cg1) {
-      this.bgPreview = new DynamicCgPreview(cgHost, 'cover');
-      void this.bgPreview.loadCg(cg1.id, cg1.skeletonPath, cg1.atlasPath, cg1.texturePaths);
-    }
+    const mountCg = (idx: number) => {
+      if (!cgHost || cgKeys.length === 0) return;
+      const cg = this.manifest.cg[cgKeys[idx % cgKeys.length]];
+      if (!cg) return;
+      if (!this.bgPreview) {
+        this.bgPreview = new DynamicCgPreview(cgHost, 'cover');
+      }
+      void this.bgPreview.loadCg(cg.id, cg.skeletonPath, cg.atlasPath, cg.texturePaths);
+    };
+    mountCg(cgIdx);
 
-    // 尝试自动播放活动主 BGM（找含 2x2love 的主题曲）
+    // 活动主 BGM（支持播放/停止切换与状态高亮）
     const themeBgmKey =
       Object.keys(this.manifest.bgm).find((k) => k.includes('2x2love') && !k.includes('intro')) ||
       Object.keys(this.manifest.bgm)[0];
 
-    this.container.querySelector('#hub-bgm-btn')?.addEventListener('click', () => {
+    const bgmBtn = this.container.querySelector<HTMLButtonElement>('#hub-bgm-btn');
+    const syncBgmBtn = () => {
+      if (!bgmBtn) return;
+      const playing = !!this.audio.getCurrentBgmKey();
+      bgmBtn.classList.toggle('is-active', playing);
+      bgmBtn.setAttribute('aria-pressed', String(playing));
+      bgmBtn.textContent = playing ? '♫ 播放中' : '♪ 主题曲';
+    };
+
+    bgmBtn?.addEventListener('click', () => {
       this.audio.playUiSfx('uis_button', { gain: 0.65 });
-      if (themeBgmKey) this.audio.playExplicitBgm(themeBgmKey);
+      if (this.audio.getCurrentBgmKey()) {
+        this.audio.stopBgm();
+      } else if (themeBgmKey) {
+        this.audio.playExplicitBgm(themeBgmKey);
+      }
+      syncBgmBtn();
     });
 
-    this.container.querySelector('#hub-fullscreen-btn')?.addEventListener('click', () => {
+    const bgBtn = this.container.querySelector<HTMLButtonElement>('#hub-bg-btn');
+    bgBtn?.addEventListener('click', () => {
+      if (cgKeys.length < 2) return;
+      this.audio.playUiSfx('uis_button', { gain: 0.65 });
+      this.activeCgIndex = (this.activeCgIndex + 1) % cgKeys.length;
+      try {
+        sessionStorage.setItem('nikke_hub_cg_idx', String(this.activeCgIndex));
+      } catch {
+        /* 忽略 */
+      }
+      bgBtn.textContent = `✦ 壁纸 ${this.activeCgIndex + 1}/${cgKeys.length}`;
+      mountCg(this.activeCgIndex);
+    });
+
+    const fsBtn = this.container.querySelector<HTMLButtonElement>('#hub-fullscreen-btn');
+    const syncFsBtn = () => {
+      if (!fsBtn) return;
+      const active = !!document.fullscreenElement;
+      fsBtn.classList.toggle('is-active', active);
+      fsBtn.textContent = active ? '退出全屏' : '全屏';
+    };
+    this.onFullscreenChange = syncFsBtn;
+    document.addEventListener('fullscreenchange', syncFsBtn);
+
+    fsBtn?.addEventListener('click', () => {
       this.audio.playUiSfx('uis_button', { gain: 0.65 });
       void toggleFullscreen().catch(console.warn);
     });
@@ -206,6 +267,10 @@ export class HubView {
   }
 
   private cleanupPreview(): void {
+    if (this.onFullscreenChange) {
+      document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+      this.onFullscreenChange = null;
+    }
     if (this.bgPreview) {
       this.bgPreview.destroy();
       this.bgPreview = null;

@@ -204,6 +204,10 @@ export class AudioController {
     this.applyBgm('set', key);
   }
 
+  public getCurrentBgmKey(): string | null {
+    return this.currentBgmKey;
+  }
+
   public stopBgm(): void {
     if (this.bgmAudio) {
       this.bgmAudio.pause();
