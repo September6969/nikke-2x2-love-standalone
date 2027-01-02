@@ -1,5 +1,6 @@
 from pathlib import Path
 import hashlib, os, shutil, sys, zipfile
+from optimize_web_assets import build_woff2_fonts, get_cache_dir, optimize_media_lossless_webp, write_cf_headers
 
 # 原始音画与绑定由本机资源目录提供，不进入 Git。
 root = Path(__file__).resolve().parents[1]
@@ -23,6 +24,7 @@ if mode == 'prepare':
         if not dst.exists():
             if src.is_dir(): shutil.copytree(src,dst)
             else: shutil.copyfile(src,dst)
+    build_woff2_fonts(root/'assets'/'arena-ui', get_cache_dir())
     sys.exit()
 if mode not in ('pack','verify'): sys.exit('未知操作')
 with archive.open('rb') as f:
@@ -34,6 +36,8 @@ with zipfile.ZipFile(archive) as z:
             # 入口、样式和脚本始终由当前源码生成。旧发布目录另有一份无引用的历史文件。
             if name.startswith(('media/','data/')) or name in ('404.html','_headers','assets/index-C4YcSKXn.js'):
                 z.extract(name,output)
+        optimize_media_lossless_webp(output, get_cache_dir())
+        write_cf_headers(output)
     else:
         actual={p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file()}
         diff=actual.symmetric_difference(z.namelist())

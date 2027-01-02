@@ -7,6 +7,7 @@ import { assetUrl, loadScene } from '../platform';
 import { ProgressStore, escapeHtml, formatDisplayText } from '../core/store';
 import { canAdvanceNow, selectStepFlowEdges } from '../core/flowLogic';
 import { StageRenderer } from '../stage/StageRenderer';
+import { loadBackgroundTexture, loadSpineData } from '../stage/SpineLoader';
 import type { CompiledScene, GameManifest, MenuOption, SceneLine } from '../types';
 import { showNoticeDialog } from './Modals';
 
@@ -59,6 +60,8 @@ export class VNPlayerView {
   }
   private fullText = '';
   private finishing = false;
+  // 记录已预取的语音地址，避免同一句反复发请求
+  private prefetchedVoiceUrls = new Set<string>();
 
   private stageHostEl: HTMLElement | null = null;
   private textEl: HTMLElement | null = null;
@@ -380,6 +383,47 @@ export class VNPlayerView {
     else if (this.isAuto && !this.audio.getIsVoicePlaying()) this.scheduleAutoAdvance();
   }
 
+  /** 浏览器端静默前瞻预热未来数句即将出场的新背景、Spine 角色与下一条语音。 */
+  private prefetchUpcomingLines(currentIdx: number): void {
+    if (window.nikkeHost || !this.scene) return;
+    const lines = this.scene.lines;
+    const maxLookahead = Math.min(lines.length - 1, currentIdx + 4);
+    let bgBudget = 2;
+    let actorBudget = 2;
+    let voiceBudget = 1;
+
+    for (let i = currentIdx + 1; i <= maxLookahead; i++) {
+      const next = lines[i];
+      if (!next) break;
+      if (bgBudget > 0 && next.backgroundPath) {
+        bgBudget--;
+        void loadBackgroundTexture(next.backgroundPath).catch(() => {});
+      }
+      if (actorBudget > 0 && !(next.sameStemCg && this.manifest.cg[next.sameStemCg])) {
+        for (const actor of next.actors) {
+          if (actorBudget <= 0) break;
+          const model = this.manifest.spine[actor.asset];
+          if (model) {
+            actorBudget--;
+            void loadSpineData(`char:${actor.asset}`, model.skeletonPath, model.atlasPath, model.texturePaths)
+              .catch(() => {});
+          }
+        }
+      }
+      if (voiceBudget > 0 && next.voicePath) {
+        voiceBudget--;
+        const voiceUrl = assetUrl(next.voicePath);
+        if (!this.prefetchedVoiceUrls.has(voiceUrl)) {
+          this.prefetchedVoiceUrls.add(voiceUrl);
+          void fetch(voiceUrl).catch(() => {
+            this.prefetchedVoiceUrls.delete(voiceUrl);
+          });
+        }
+      }
+      if (bgBudget <= 0 && actorBudget <= 0 && voiceBudget <= 0) break;
+    }
+  }
+
   private async presentCurrentLine(): Promise<void> {
     if (!this.scene || this.finishing) return;
     this.clearTimers();
@@ -411,6 +455,9 @@ export class VNPlayerView {
     if (this.stage) {
       void this.stage.renderLine(line).catch(() => {});
     }
+
+    // 浏览器模式下静默预热后续 4 句的新背景、新角色与下一句语音，降低弱网切句卡顿
+    this.prefetchUpcomingLines(this.lineIndex);
 
     // 遇到 Choice 菜单首行时展示选项，并在下方保留前一句提问上下文
     if (line.speechWindow === 'Choice' && line.menuOptions && line.menuOptions.length > 0) {

@@ -10,14 +10,71 @@ import { assetUrl } from '../platform';
 
 const skeletonCache = new Map<string, Promise<SkeletonData>>();
 
-function loadImageElement(url: string): Promise<HTMLImageElement> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function fetchWithRetry(url: string, label: string, retries = 2, timeoutMs = 15000): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : 0;
+    try {
+      const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (timer) window.clearTimeout(timer);
+      if (resp.ok) return resp;
+      // 仅对 5xx / 429 重试，404 直接返回错误
+      if (resp.status < 500 && resp.status !== 429) {
+        throw new Error(`${label} 加载失败 (${resp.status}): ${url}`);
+      }
+      lastError = new Error(`${label} 加载失败 (${resp.status}): ${url}`);
+    } catch (err) {
+      if (timer) window.clearTimeout(timer);
+      lastError = err;
+    }
+    if (attempt < retries) {
+      await sleep(attempt === 0 ? 400 : 900);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`${label} 加载失败: ${url}`);
+}
+
+function loadImageOnce(url: string, timeoutMs: number): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (err) => reject(new Error(`纹理加载失败: ${url} (${String(err)})`));
+    img.decoding = 'async';
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      fn();
+    };
+    const timer = window.setTimeout(() => {
+      finish(() => reject(new Error(`纹理加载超时: ${url}`)));
+    }, timeoutMs);
+    img.onload = () => finish(() => resolve(img));
+    img.onerror = (err) => finish(() => reject(new Error(`纹理加载失败: ${url} (${String(err)})`)));
     img.src = url;
   });
+}
+
+async function loadImageElement(url: string, retries = 2, timeoutMs = 20000): Promise<HTMLImageElement> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await loadImageOnce(url, timeoutMs);
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) {
+        await sleep(attempt === 0 ? 400 : 900);
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`纹理加载失败: ${url}`);
 }
 
 /**
@@ -47,9 +104,10 @@ export function loadSpineData(
         void image.catch(() => pending.delete(path));
       }
     }
-    const [atlasResp, skelResp] = await Promise.all([fetch(atlasUrl), fetch(skelUrl)]);
-    if (!atlasResp.ok) throw new Error(`Atlas 加载失败 (${atlasResp.status}): ${atlasUrl}`);
-    if (!skelResp.ok) throw new Error(`Skel 加载失败 (${skelResp.status}): ${skelUrl}`);
+    const [atlasResp, skelResp] = await Promise.all([
+      fetchWithRetry(atlasUrl, 'Atlas'),
+      fetchWithRetry(skelUrl, 'Skel'),
+    ]);
 
     const [atlasText, skelBuffer] = await Promise.all([
       atlasResp.text(),

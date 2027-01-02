@@ -1939,8 +1939,8 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
 .prefab-line.vertical { mask-image:none; -webkit-mask-box-image:url('../assets/arena-ui/2x2love_ingame_line_vertical.png') 8 0 8 0 fill / 8px 0 8px 0; }
 
 /* 公共导航与姓名栏，按 1080 高的预制体坐标换算。 */
-@font-face {font-family:ArenaSC;src:url('../assets/arena-ui/sc-extra.otf') format('opentype');font-display:swap}
-@font-face {font-family:ArenaJP;src:url('../assets/arena-ui/jp-bold.ttf') format('truetype');font-display:swap}
+@font-face {font-family:ArenaSC;src:url('../assets/arena-ui/sc-extra.woff2') format('woff2');font-display:swap}
+@font-face {font-family:ArenaJP;src:url('../assets/arena-ui/jp-bold.woff2') format('woff2');font-display:swap}
 .flow-screen:lang(zh-CN),.vn-screen:lang(zh-CN) {--extra:ArenaSC,sans-serif}
 .flow-screen::after {background:none}
 .flow-screen .flow-topbar {background:linear-gradient(to bottom,rgba(6,22,39,.741) 2%,transparent 100%) center -8.33vh/100% 18.666vh no-repeat;box-shadow:none;border:none;backdrop-filter:none;padding-left:0}
@@ -1985,8 +1985,8 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
   background:url('../assets/arena-ui/2x2love_popup_txt_bg.png') center/contain no-repeat;
   font:normal clamp(10px,1.5vh,18px) ArenaPercent,sans-serif;color:white;
 }
-@font-face {font-family:ArenaPercent;src:url('../assets/arena-ui/KR_common_extra_bold.ttf')}
-@font-face {font-family:ArenaFunction;src:url('../assets/arena-ui/Deco_Indt_bold.ttf')}
+@font-face {font-family:ArenaPercent;src:url('../assets/arena-ui/KR_common_extra_bold.woff2') format('woff2');font-display:swap}
+@font-face {font-family:ArenaFunction;src:url('../assets/arena-ui/Deco_Indt_bold.woff2') format('woff2');font-display:swap}
 .vn-screen .vn-topbar {--fu:min(.0925926vh,.105vw);padding:calc(20 * var(--fu)) calc(50 * var(--fu)) 0 0;justify-content:flex-end;background:none}
 .vn-screen .vn-topbar[hidden] {display:none}
 .vn-screen .vn-topbar__controls {gap:0;flex-wrap:nowrap}
@@ -2156,7 +2156,7 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
 }
 
 /* FontCollection 的 Bold 与姓名和选项的 ExtraBold 分开绑定。 */
-@font-face {font-family:ArenaSCBold;src:url('../assets/arena-ui/sc-bold.otf') format('opentype');font-weight:700;font-display:swap}
+@font-face {font-family:ArenaSCBold;src:url('../assets/arena-ui/sc-bold.woff2') format('woff2');font-weight:700;font-display:swap}
 .vn-screen:lang(zh-CN) :is(.style-speech,.style-monologue,.style-narration) .vn-text {
   font-family:ArenaSCBold,sans-serif;font-weight:700;font-synthesis:none;
 }
