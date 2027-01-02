@@ -65,7 +65,8 @@ export function showAlbumModal(
   const render = () => {
     cleanup();
     const lang = store.state.settings.language;
-    const unlockedCount = store.state.unlockedAlbums.length;
+    const allOpen = store.state.unlockedNodes.length >= manifest.nodes.length;
+    const unlockedCount = allOpen ? manifest.album.length : store.state.unlockedAlbums.length;
 
     if (tab === 'static') {
       host.innerHTML = `
@@ -81,18 +82,15 @@ export function showAlbumModal(
             <div class="album-grid">
               ${manifest.album
                 .map((entry, index) => {
-                  const unlocked =
-                    store.state.unlockedAlbums.includes(entry.id) ||
-                    store.state.unlockedNodes.length >= manifest.nodes.length;
+                  const unlocked = allOpen || store.state.unlockedAlbums.includes(entry.id);
+                  const label = (unlocked ? '回忆' : '未解锁') + ' · ' + String(index + 1).padStart(2, '0');
                   return `
-                    <div class="album-tile ${unlocked ? 'is-owned' : 'is-locked'}" data-id="${entry.id}">
-                      ${
-                        entry.imagePath
-                          ? `<img src="${assetUrl(entry.imagePath)}" alt="${entry.imageKey}" loading="lazy" />`
-                          : ''
-                      }
-                      <div class="album-tile__caption">${unlocked ? '回忆' : '未解锁'} · ${String(index+1).padStart(2,'0')}</div>
-                    </div>
+                    <button type="button" class="album-tile ${unlocked ? 'is-owned' : 'is-locked'}" data-id="${entry.id}" ${unlocked && entry.imagePath ? '' : 'disabled'}>
+                      ${unlocked && entry.imagePath
+                        ? `<img src="${assetUrl(entry.imagePath)}" alt="" loading="lazy" decoding="async" />`
+                        : '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>'}
+                      <span class="album-tile__caption">${label}</span>
+                    </button>
                   `;
                 })
                 .join('')}
@@ -108,11 +106,11 @@ export function showAlbumModal(
       });
 
       const lb = host.querySelector('#album-lightbox') as HTMLElement | null;
-      host.querySelectorAll<HTMLElement>('.album-tile').forEach((tile) => {
+      host.querySelectorAll<HTMLElement>('.album-tile.is-owned').forEach((tile) => {
         tile.addEventListener('click', () => {
           const entry = manifest.album.find((a) => a.id === Number(tile.dataset.id));
           if (!entry?.imagePath || !lb) return;
-          lb.innerHTML = `<img src="${assetUrl(entry.imagePath)}" alt="${entry.imageKey}" /><span>回忆 ${manifest.album.indexOf(entry)+1} · 点击关闭</span>`;
+          lb.innerHTML = `<img src="${assetUrl(entry.imagePath)}" alt="回忆大图" /><span>回忆 ${manifest.album.indexOf(entry)+1} · 点击关闭</span>`;
           lb.hidden = false;
         });
       });

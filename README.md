@@ -1,3 +1,7 @@
+## Web 加载优化版
+
+`87dec01` 对应已核对的 WebP、WOFF2 与分包版本。构建当前 main 前先运行 `python -m pip install -r tools/requirements-web.txt`，再执行下方构建命令。使用本机配置时不必重复 configure。请在构建后从 dist-web 提供服务，避免混用旧媒体索引与新纹理。原始 V2 逐文件验收命令只适用于下方基线标签。
+
 ## Web V2 构建
 
 生产基线为标签 `web-v2-d5dd5501`，对应 Pages 部署 `d5dd5501`。需要 Python 3.11+、Node.js 22+ 和本地资源。Git 不含原始音画、私有 UI 绑定、玩家存档或发行包。

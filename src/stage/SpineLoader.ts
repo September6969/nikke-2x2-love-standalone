@@ -23,11 +23,9 @@ async function fetchWithRetry(url: string, label: string, retries = 2, timeoutMs
       const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
       if (timer) window.clearTimeout(timer);
       if (resp.ok) return resp;
-      // 仅对 5xx / 429 重试，404 直接返回错误
-      if (resp.status < 500 && resp.status !== 429) {
-        throw new Error(`${label} 加载失败 (${resp.status}): ${url}`);
-      }
       lastError = new Error(`${label} 加载失败 (${resp.status}): ${url}`);
+      // 跳出循环，避免被下方捕获后再试两次。
+      if (resp.status < 500 && resp.status !== 429 && resp.status !== 408) break;
     } catch (err) {
       if (timer) window.clearTimeout(timer);
       lastError = err;

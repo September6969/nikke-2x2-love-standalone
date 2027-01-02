@@ -3138,3 +3138,23 @@ dialog.flow-scene-info:after { inset:14px 20px 26px; }
     padding: 18px 18px 16px;
   }
 }
+
+/* 未解锁卡片不请求高清图片，保留图鉴序号。 */
+#hub-modal-host .album-tile:disabled {
+  background: linear-gradient(135deg, #fff6f8, #f4e2eb);
+  color: #ad6b8a;
+  border-color: #fff;
+  cursor: default;
+  transform: none;
+  box-shadow: 0 2px 4px #62304b12;
+  padding-bottom: 20px;
+}
+#hub-modal-host .album-tile:disabled .album-tile__caption {
+  color: #83516a;
+  background: none;
+  bottom: 7%;
+}
+#hub-modal-host :is(.album-tile,.tutorial-card,.supp-nav-btn,.jukebox-track):focus-visible {
+  outline: 2px solid #ae315e;
+  outline-offset: -3px;
+}

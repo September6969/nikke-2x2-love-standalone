@@ -11,3 +11,5 @@ dist-web/
 /src/ui/flowLayout.json
 /src/ui/uvShaderSource.ts
 tools/*-bundle.cjs
+
+__pycache__/

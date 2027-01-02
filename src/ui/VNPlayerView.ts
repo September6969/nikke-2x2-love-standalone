@@ -61,6 +61,8 @@ export class VNPlayerView {
   private fullText = '';
   private finishing = false;
   // 记录已预取的语音地址，避免同一句反复发请求
+  private warmTimer?: number;
+  private voiceWarmup?: AbortController;
   private prefetchedVoiceUrls = new Set<string>();
 
   private stageHostEl: HTMLElement | null = null;
@@ -383,25 +385,49 @@ export class VNPlayerView {
     else if (this.isAuto && !this.audio.getIsVoicePlaying()) this.scheduleAutoAdvance();
   }
 
-  /** 浏览器端静默前瞻预热未来数句即将出场的新背景、Spine 角色与下一条语音。 */
+  // 快进、节流网络和隐藏页面不提前下载下一段。实际播放始终按需加载。
+  private allowWarmup(): boolean {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    return !window.nikkeHost && !document.hidden && !this.isSkip &&
+      !connection?.saveData && !['slow-2g', '2g'].includes(connection?.effectiveType ?? '');
+  }
+
   private prefetchUpcomingLines(currentIdx: number): void {
-    if (window.nikkeHost || !this.scene) return;
-    const lines = this.scene.lines;
+    window.clearTimeout(this.warmTimer);
+    const scene = this.scene;
+    if (!scene || !this.allowWarmup()) return;
+    this.warmTimer = window.setTimeout(() => {
+      if (!this.finishing && scene === this.scene && currentIdx === this.lineIndex && this.allowWarmup()) {
+        this.warmLines(scene.lines, currentIdx);
+      }
+    }, 240);
+  }
+
+  private warmLines(lines: SceneLine[], currentIdx: number): void {
+    const current = lines[currentIdx];
+    const actors = new Set(current.actors.map(a => a.asset));
+    const backgrounds = new Set([current.backgroundPath]);
     const maxLookahead = Math.min(lines.length - 1, currentIdx + 4);
     let bgBudget = 2;
     let actorBudget = 2;
-    let voiceBudget = 1;
+    let voiceBudget = this.store.state.settings.voiceVolume > 0 ? 1 : 0;
 
     for (let i = currentIdx + 1; i <= maxLookahead; i++) {
+      // 选择、跳转或章节结束后，下一行未必是玩家将看到的内容。
+      const prev = lines[i - 1];
+      if (prev.menuOptions?.length || prev.jumpTarget || prev.endBranch || prev.flowEdges?.length || prev.cutsceneAfter) break;
       const next = lines[i];
       if (!next) break;
-      if (bgBudget > 0 && next.backgroundPath) {
+      if (bgBudget > 0 && next.backgroundPath && !backgrounds.has(next.backgroundPath)) {
+        backgrounds.add(next.backgroundPath);
         bgBudget--;
         void loadBackgroundTexture(next.backgroundPath).catch(() => {});
       }
       if (actorBudget > 0 && !(next.sameStemCg && this.manifest.cg[next.sameStemCg])) {
         for (const actor of next.actors) {
           if (actorBudget <= 0) break;
+          if (actors.has(actor.asset)) continue;
+          actors.add(actor.asset);
           const model = this.manifest.spine[actor.asset];
           if (model) {
             actorBudget--;
@@ -415,7 +441,13 @@ export class VNPlayerView {
         const voiceUrl = assetUrl(next.voicePath);
         if (!this.prefetchedVoiceUrls.has(voiceUrl)) {
           this.prefetchedVoiceUrls.add(voiceUrl);
-          void fetch(voiceUrl).catch(() => {
+          this.voiceWarmup?.abort();
+          const controller = new AbortController();
+          this.voiceWarmup = controller;
+          void fetch(voiceUrl, { signal: controller.signal, priority: 'low' }).then(async response => {
+            if (!response.ok) throw new Error(String(response.status));
+            await response.arrayBuffer();
+          }).catch(() => {
             this.prefetchedVoiceUrls.delete(voiceUrl);
           });
         }
@@ -896,7 +928,7 @@ export class VNPlayerView {
     `;
     this.overlayLayerEl.hidden = false;
 
-    if (!window.nikkeHost && nextNode) void loadScene(nextNode.groupKey).catch(() => {});
+    if (this.allowWarmup() && nextNode) void loadScene(nextNode.groupKey).catch(() => {});
     this.overlayLayerEl.querySelector('#finish-replay-btn')?.addEventListener('click', () => {
       this.closeOverlay();
       this.finishing = false;
@@ -1046,6 +1078,8 @@ export class VNPlayerView {
   }
 
   public destroy(): void {
+    window.clearTimeout(this.warmTimer);
+    this.voiceWarmup?.abort();
     this.sceneRequest++;
     this.finishing = true;
     this.clearTimers();
